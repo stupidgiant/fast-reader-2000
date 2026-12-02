@@ -17,21 +17,34 @@ export function anchoredHtml(word) {
    The red letter always sits in the centre column. If the current word is too long for its half of the
    screen, the font shrinks just for that word, so you always see all of it; the grey neighbours are
    simply cut off at the screen edges. */
-export function renderSingle(el, word, prev = '', next = '') {
+export function renderSingle(el, word, prev = '', next = '', centered = false) {
   const chars = [...word], a = anchorIndex(word);
   const left = a < 0 ? '' : chars.slice(0, a).join(''), mid = a < 0 ? word : chars[a], right = a < 0 ? '' : chars.slice(a + 1).join('');
-  el.innerHTML = `<span class="side left">${prev ? `<span class="ctx">${escapeHtml(prev)}</span>` : ''}<span class="anchor-left">${escapeHtml(left)}</span></span>`
-    + `<span class="orp-anchor">${escapeHtml(mid)}</span>`
-    + `<span class="side right"><span class="anchor-right">${escapeHtml(right)}</span>${next ? `<span class="ctx">${escapeHtml(next)}</span>` : ''}</span>`;
+  const ctxL = prev ? `<span class="ctx">${escapeHtml(prev)}</span>` : '', ctxR = next ? `<span class="ctx">${escapeHtml(next)}</span>` : '';
+  el.classList.toggle('centered', centered);
+  el.innerHTML = centered
+    // Whole word in the middle column; the red letter still marks where to look.
+    ? `<span class="side left">${ctxL}</span><span class="whole"><span class="anchor-left">${escapeHtml(left)}</span><span class="orp-anchor">${escapeHtml(mid)}</span><span class="anchor-right">${escapeHtml(right)}</span></span><span class="side right">${ctxR}</span>`
+    // Red letter in the middle column: it never moves between words.
+    : `<span class="side left">${ctxL}<span class="anchor-left">${escapeHtml(left)}</span></span><span class="orp-anchor">${escapeHtml(mid)}</span><span class="side right"><span class="anchor-right">${escapeHtml(right)}</span>${ctxR}</span>`;
   fitSingle(el);
 }
 export function fitSingle(el) {
   el.style.fontSize = '';
-  const L = el.querySelector('.anchor-left'), R = el.querySelector('.anchor-right'), A = el.querySelector('.orp-anchor');
-  if (!L || !el.clientWidth) return;
-  const half = (el.clientWidth - A.offsetWidth) / 2 - 6; // room on each side of the red letter
-  const need = Math.max(L.offsetWidth, R.offsetWidth);
-  if (need > half && need > 0) el.style.fontSize = `${(parseFloat(getComputedStyle(el).fontSize) * half / need).toFixed(1)}px`;
+  if (!el.clientWidth) return;
+  let room, need;
+  if (el.classList.contains('centered')) {
+    const W = el.querySelector('.whole'); if (!W) return;
+    // measure the letters themselves: the grid cell may already be squeezed to the screen width
+    const first = W.firstElementChild.getBoundingClientRect(), last = W.lastElementChild.getBoundingClientRect();
+    room = el.clientWidth - parseFloat(getComputedStyle(el).paddingLeft) * 2 - 12; need = last.right - first.left;
+  } else {
+    const L = el.querySelector('.anchor-left'), R = el.querySelector('.anchor-right'), A = el.querySelector('.orp-anchor');
+    if (!L) return;
+    room = (el.clientWidth - A.offsetWidth) / 2 - 6; // room on each side of the red letter
+    need = Math.max(L.offsetWidth, R.offsetWidth);
+  }
+  if (need > room && need > 0) el.style.fontSize = `${(parseFloat(getComputedStyle(el).fontSize) * room / need).toFixed(1)}px`;
 }
 
 /* ---------- Flow ----------

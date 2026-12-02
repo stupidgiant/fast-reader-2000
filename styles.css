@@ -64,10 +64,13 @@ kbd { font:11px var(--font); border:1px solid var(--line); padding:1px 5px; marg
 body.dragging .empty-state { outline:1px dashed var(--ink); outline-offset:24px; }
 
 /* One word: [grey previous] word with red letter [grey next] */
-.view-single { place-items:center; position:relative; }
+.view-single { place-items:center; position:relative; grid-template-columns:minmax(0, 1fr); }
 .single-word { margin:0; font:500 var(--word-size)/1.15 var(--read-font); letter-spacing:calc(.01em + var(--read-spacing)); width:100%; padding:0 2vw; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); white-space:nowrap; }
+.single-word { max-width:100%; min-width:0; position:relative; top:-.1em; } /* lowercase letters sit low in their line: lift so they look centred between the ticks */
 .single-word.heading { font-weight:700; letter-spacing:.06em; }
-.single-word .side { display:flex; min-width:0; overflow:hidden; }
+/* The side boxes clip sideways only, and extend above/below the line so tails of y, g, p, j are never cut off. */
+.single-word .side { display:flex; min-width:0; overflow-x:clip; overflow-y:visible; padding-block:.35em; margin-block:-.35em; }
+.single-word .whole { white-space:pre; }
 .single-word .side.left { justify-content:flex-end; -webkit-mask-image:linear-gradient(to right, transparent, #000 22%); mask-image:linear-gradient(to right, transparent, #000 22%); }
 .single-word .side.right { justify-content:flex-start; -webkit-mask-image:linear-gradient(to left, transparent, #000 22%); mask-image:linear-gradient(to left, transparent, #000 22%); }
 .single-word .side > span { flex:none; }

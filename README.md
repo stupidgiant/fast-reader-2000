@@ -24,7 +24,7 @@ Views: **One word** (optionally the previous and next word, with adjustable visi
 **Flow** (the paragraph moves so the red letter never moves), **Pages** (one chapter, tap a word to start there).
 Menu tabs: Read · Book (stats, contents, words you looked up) · Library · Sync.
 
-**Read settings:** speed · pause strength (punctuation, paragraphs) · paragraph shown faintly while paused ·
+**Read settings:** speed · pause strength (punctuation, paragraphs) · word position (*whole word centred* or *red letter fixed*) · paragraph shown faintly while paused ·
 words before & after · tick sound/vibration · Flow style (*fixed focus* or calmer *line by line*) · glide ·
 reading font (Zen Kaku, OpenDyslexic, Atkinson Hyperlegible, Lexend, Literata) · text size (70–200%) · letter spacing.
 
