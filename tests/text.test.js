@@ -90,3 +90,30 @@ test('dictionary: hidden style blocks and citation marks are removed', () => {
   const html = 'Beyond <a href="/wiki/x">expression</a> in words; unspeakable.<style>.mw-parser-output .defdate{font-size:smaller}</style><sup class="reference">[1]</sup>';
   assert.equal(htmlToText(html, LinkedomParser), 'Beyond expression in words; unspeakable.');
 });
+
+import { refine, splitCompound } from '../src/text.js';
+import { upgradeBook } from '../src/book.js';
+test('word splitting: lone punctuation joins the word before; ". . ." becomes …', () => {
+  assert.deepEqual(tokenize('the globe . . .’ The words'), ['the', 'globe…’', 'The', 'words']);
+  assert.deepEqual(tokenize('wait — what'), ['wait—', 'what']);
+  assert.deepEqual(tokenize('. . . began'), ['…began']);
+});
+test('word splitting: long hyphen chains become chunks, normal compounds stay whole', () => {
+  assert.deepEqual(splitCompound('well-known'), ['well-known']);
+  assert.deepEqual(splitCompound('mother-in-law'), ['mother-in-law']);
+  assert.deepEqual(splitCompound('‘The-Nile-is-the-longest-river-in-Africa-and-the'), ['‘The-Nile-is-the-', 'longest-river-', 'in-Africa-and-', 'the']);
+  assert.deepEqual(splitCompound('said—and'), ['said—', 'and']);
+  for (const chunk of splitCompound('second-in-length-of-all-the-rivers-of-the-globe')) assert.ok(chunk.replace(/[^\p{L}]/gu, '').length <= 12, chunk);
+  assert.equal(wordDelay('longest-', 300), wordDelay('longest', 300), 'a hyphen chunk does not pause');
+  assert.ok(wordDelay('said—', 300) > wordDelay('said', 300), 'a dash does');
+});
+test('upgrading an old book keeps paragraphs, chapters and maps old positions', () => {
+  const old = { words: ['Intro', 'here.', 'globe', '.', '.', '.', 'The-Nile-is-the-longest-river-in-Africa', 'end.', 'Two', 'starts'], paras: [{ start: 0, end: 2, kind: 'h' }, { start: 2, end: 8, kind: 'p' }, { start: 8, end: 10, kind: 'p' }], chapters: [{ title: 'A', start: 0, end: 8, para: 0 }, { title: 'B', start: 8, end: 10, para: 2 }] };
+  const { book, changed } = upgradeBook(old);
+  assert.ok(changed);
+  assert.deepEqual(book.words, ['Intro', 'here.', 'globe…', 'The-Nile-is-the-', 'longest-river-', 'in-Africa', 'end.', 'Two', 'starts']);
+  assert.deepEqual(book.paras.map(p => [p.start, p.end]), [[0, 2], [2, 7], [7, 9]]);
+  assert.deepEqual(book.chapters.map(c => [c.start, c.end, c.para]), [[0, 7, 0], [7, 9, 2]]);
+  assert.deepEqual(book.legacyMap, [0, 1, 2, 2, 2, 2, 3, 6, 7, 8], 'dots map to "globe…", the chain to its first chunk');
+  assert.equal(upgradeBook(book).changed, false, 'already current');
+});

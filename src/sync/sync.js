@@ -2,6 +2,7 @@
 // then settle reading positions with decide(). Nothing is ever deleted from Drive.
 import { decide } from './merge.js';
 import { journalName } from './journal.js';
+import { TOKENIZER_VERSION } from '../text.js';
 
 export const bookName = id => `book-${id}`;
 export const progressName = id => `progress-${id}.json`;
@@ -15,9 +16,10 @@ export const progressName = id => `progress-${id}.json`;
  * @param {(text:string)=>void} [deps.status]
  * @param {(id:string, index:number)=>void} [deps.onPulled]
  * @param {string} deps.device
+ * @param {(id:string, remote:object)=>Promise<object>} [deps.mapRemote]  translate a position saved with older word-splitting rules
  * @param {{deviceId:string, build:()=>Promise<object>, apply:(journals:object[])=>Promise<{sessions:number, words:number}>, seen:Record<string,string>, lastUploaded:string, remember:(seen:Record<string,string>, uploaded:string)=>void}} [deps.journal]  stats + words
  */
-export async function syncAll({ drive, store, importRemote, askConflict, status = () => {}, onPulled = () => {}, device, journal, now = Date.now }) {
+export async function syncAll({ drive, store, importRemote, askConflict, status = () => {}, onPulled = () => {}, device, journal, mapRemote, now = Date.now }) {
   const summary = { uploaded: 0, downloaded: 0, positions: 0, conflicts: 0, sessions: 0, words: 0 };
   status('Checking Drive…');
   const files = await drive.list();
@@ -56,14 +58,15 @@ export async function syncAll({ drive, store, importRemote, askConflict, status 
     const rf = remoteProgress.get(id);
     let remote;
     // Skip the download when the Drive file hasn't changed since our last sync.
-    if (rf) remote = local && local.remoteModified === rf.modifiedTime ? { index: local.index, updatedAt: local.remoteStamp || 0 } : await drive.downloadJson(rf.id);
+    if (rf) remote = local && local.remoteModified === rf.modifiedTime ? { index: local.index, updatedAt: local.remoteStamp || 0, tv: TOKENIZER_VERSION } : await drive.downloadJson(rf.id);
+    if (remote && mapRemote && (remote.tv || 1) < TOKENIZER_VERSION) remote = await mapRemote(id, remote);
     let action = decide(local, remote);
     if (action === 'conflict') {
       summary.conflicts++;
       action = (await askConflict(metaById.get(id), local, remote)) === 'local' ? 'push' : 'pull';
     }
     if (action === 'push' && local) {
-      const record = { bookId: id, index: local.index, total: local.total, updatedAt: local.updatedAt, device, finishedAt: local.finishedAt };
+      const record = { bookId: id, index: local.index, total: local.total, updatedAt: local.updatedAt, device, finishedAt: local.finishedAt, tv: TOKENIZER_VERSION };
       const body = new Blob([JSON.stringify(record)], { type: 'application/json' });
       const saved = rf ? await drive.update(rf.id, body) : await drive.create(progressName(id), body, { stillword: 'progress', bookId: id });
       const latest = (await store.getProgress(id)) || local; // you may have kept reading during the upload

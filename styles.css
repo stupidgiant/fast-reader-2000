@@ -72,8 +72,11 @@ body.dragging .empty-state { outline:1px dashed var(--ink); outline-offset:24px;
 /* The side boxes clip sideways only, and extend above/below the line so tails of y, g, p, j are never cut off. */
 .single-word .side { display:flex; min-width:0; overflow-x:clip; overflow-y:visible; padding-block:.35em; margin-block:-.35em; }
 .single-word .whole { white-space:pre; }
-.single-word .side.left { justify-content:flex-end; -webkit-mask-image:linear-gradient(to right, transparent, #000 22%); mask-image:linear-gradient(to right, transparent, #000 22%); }
-.single-word .side.right { justify-content:flex-start; -webkit-mask-image:linear-gradient(to left, transparent, #000 22%); mask-image:linear-gradient(to left, transparent, #000 22%); }
+/* Only the grey neighbour words fade out towards the edge — never the word you're reading. */
+.single-word .side.left { justify-content:flex-end; }
+.single-word .side.right { justify-content:flex-start; }
+.single-word .side.left .ctx { -webkit-mask-image:linear-gradient(to right, transparent, #000 70%); mask-image:linear-gradient(to right, transparent, #000 70%); }
+.single-word .side.right .ctx { -webkit-mask-image:linear-gradient(to left, transparent, #000 70%); mask-image:linear-gradient(to left, transparent, #000 70%); }
 .single-word .side > span { flex:none; }
 .single-word .ctx { color:var(--ink); opacity:var(--ctx-opacity, .35); font-weight:400; }
 .single-word .side.left .ctx { margin-right:.45em; }

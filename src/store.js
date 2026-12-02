@@ -46,6 +46,8 @@ export async function saveBook(book, blob) {
     s.files.put({ id: book.id, blob, name: book.fileName, type: blob.type || (book.format === 'pdf' ? 'application/pdf' : 'application/epub+zip') });
   });
 }
+/** Save a converted book (text only; the original file is unchanged). */
+export const putBook = book => run(['meta', 'books'], 'readwrite', s => { s.meta.put(metaOf(book)); s.books.put(book); });
 export const getBook = id => run('books', 'readonly', s => req(s.books.get(id)));
 export const getFile = id => run('files', 'readonly', s => req(s.files.get(id)));
 export const listMeta = () => run('meta', 'readonly', s => req(s.meta.getAll()));

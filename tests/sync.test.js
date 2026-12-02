@@ -124,3 +124,15 @@ test('sync: two devices exchange stats and words through their journals', async 
   assert.deepEqual([r.sessions, r.words], [0, 0]);
   assert.deepEqual([...drive.files.values()].map(f => f.name).sort(), ['journal-C.json', 'journal-T.json']);
 });
+
+test('positions from a device still on the old word rules are translated before comparing', async () => {
+  const drive = fakeDrive();
+  await drive.create('progress-A.json', new Blob([JSON.stringify({ bookId: 'A', index: 100, updatedAt: 50, device: 'Old tablet' })], { type: 'application/json' }), { stillword: 'progress', bookId: 'A' });
+  const store = fakeStore([{ id: 'A', title: 'Book A' }]);
+  const seen = [];
+  await syncAll({ drive, store, importRemote: async () => {}, askConflict: async () => 'remote', device: 'New', mapRemote: async (id, r) => { seen.push(r.index); return { ...r, index: r.index + 7, tv: 2 }; } });
+  assert.deepEqual(seen, [100]);
+  assert.equal((await store.getProgress('A')).index, 107);
+  const pushed = JSON.parse(await [...drive.files.values()][0].blob.text());
+  assert.equal(pushed.index, 100, 'remote file untouched by a pull');
+});

@@ -1,7 +1,8 @@
 // Stillword — wiring: reading, gestures, menu, library, sync.
 import * as store from './store.js';
 import { importBook, formatOf, bookId } from './import/index.js';
-import { findByStart, stepSentence, sentenceStart } from './book.js';
+import { findByStart, stepSentence, sentenceStart, upgradeBook } from './book.js';
+import { TOKENIZER_VERSION } from './text.js';
 import { wordDelay, easePlan, easeAt } from './timing.js';
 import { createGestures } from './ui/gestures.js';
 import { renderSingle, fitSingle, renderContextParagraph, createFlow, createPages, escapeHtml } from './ui/views.js';
@@ -12,7 +13,7 @@ import { buildJournal, mergeWords, sessionsToStore } from './sync/journal.js';
 import * as dict from './dictionary.js';
 import { addBurst, computeStats, formatDuration } from './stats.js';
 
-export const VERSION = '3.3.2';
+export const VERSION = '3.4.0';
 if (globalThis.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
 /* ---------- small helpers ---------- */
@@ -164,7 +165,7 @@ async function saveNow() {
   if (!state.book) return;
   const prev = state.progress?.id === state.book.id ? state.progress : {};
   if (prev.index === state.index) return;
-  state.progress = { ...prev, id: state.book.id, index: state.index, total: state.book.words.length, updatedAt: Date.now(), dirty: true, device: deviceName() };
+  state.progress = { ...prev, id: state.book.id, index: state.index, total: state.book.words.length, updatedAt: Date.now(), dirty: true, device: deviceName(), tv: TOKENIZER_VERSION };
   try { await store.putProgress(state.progress); } catch { toast('Could not save your place on this device.', 'error'); }
 }
 
@@ -591,6 +592,7 @@ async function runSync({ quiet = false } = {}) {
     await saveNow();
     const summary = await syncAll({
       drive, store, device: deviceName(), status: syncStatus, journal: journalSync(),
+      mapRemote: async (id, remote) => { const b = await store.getBook(id); const i = b?.legacyMap?.[remote.index]; return i === undefined ? remote : { ...remote, index: i, tv: TOKENIZER_VERSION }; },
       importRemote: async (f, buffer) => {
         const id = await bookId(buffer);
         if (id !== f.appProperties.bookId) throw new Error('A downloaded book was damaged. Try syncing again.');
@@ -671,6 +673,20 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
     document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
   }).catch(() => {});
 }
+/* Books imported with older word-splitting rules are converted once (paragraphs, chapters and your place kept). */
+async function upgradeLibrary() {
+  let n = 0;
+  for (const meta of await store.listMeta()) {
+    const book = await store.getBook(meta.id);
+    if (!book || (book.tv || 1) >= TOKENIZER_VERSION) continue;
+    const { book: next } = upgradeBook(book);
+    await store.putBook(next);
+    const p = await store.getProgress(meta.id);
+    if (p && (p.tv || 1) < TOKENIZER_VERSION) await store.putProgress({ ...p, index: next.legacyMap[p.index] ?? p.index, total: next.words.length, tv: TOKENIZER_VERSION });
+    n++;
+  }
+  if (n) toast(`Improved word splitting in ${n} book${n === 1 ? '' : 's'} · your places are kept`, 'success', 4000);
+}
 const last = prefs.get('lastBook');
-if (last) store.getBook(last).then(b => b && openBook(last)).catch(() => {});
+upgradeLibrary().catch(e => console.error(e)).finally(() => { if (last) store.getBook(last).then(b => b && openBook(last)).catch(() => {}); });
 window.stillword = { state, openBook, importFile, store, jump, setMode, define, finishBook, play, stop }; // handy for debugging

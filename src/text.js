@@ -15,15 +15,62 @@ export function normalizeText(text) {
     .trim();
 }
 
+/** Version of the word-splitting rules. Books stored with an older version are converted when opened. */
+export const TOKENIZER_VERSION = 2;
+
 /** Split normalised text into display words. Punctuation stays attached to its word ("end." stays one word). */
 export function tokenize(text) {
   const clean = normalizeText(text);
-  return clean ? clean.split(' ') : [];
+  return refine(clean ? clean.split(' ') : []).tokens;
+}
+
+const hasLetter = t => /[\p{L}\p{N}]/u.test(t);
+const letterCount = t => t.replace(/[^\p{L}\p{N}]/gu, '').length;
+const CHUNK_LETTERS = 12;
+
+/**
+ * Clean up a list of space-separated tokens:
+ *  - punctuation on its own (". . .", "—", "’") is attached to the word before it; ". . ." becomes "…"
+ *  - long hyphen chains ("The-Nile-is-the-longest-river-in-Africa") are split into readable chunks,
+ *    each keeping its hyphen; ordinary compounds (well-known, mother-in-law) stay whole
+ *  - words joined by a dash ("said—and") are split after the dash
+ * @returns {{tokens:string[], origin:number[]}} origin[k] = index of the input token that output token k came from
+ */
+export function refine(input) {
+  const tokens = [], origin = [];
+  let pending = '';
+  input.forEach((t, i) => {
+    if (!hasLetter(t)) { // punctuation only
+      if (tokens.length) tokens[tokens.length - 1] = tidy(tokens[tokens.length - 1] + t);
+      else pending += t;
+      return;
+    }
+    if (pending) { t = pending + t; pending = ''; }
+    for (const part of splitCompound(t)) { tokens.push(part); origin.push(i); }
+  });
+  if (pending && tokens.length) tokens[tokens.length - 1] = tidy(tokens[tokens.length - 1] + pending);
+  return { tokens, origin };
+}
+const tidy = t => t.replace(/\.{3,}/g, '…');
+
+export function splitCompound(word) {
+  const parts = word.split(/(?<=[\p{L}\p{N}][-‐])(?=[\p{L}\p{N}‘“'"])|(?<=[—–])(?=[^\s—–])/u);
+  if (parts.length === 1) return [tidy(word)];
+  const dashed = /[—–]./.test(word);
+  if (!dashed && parts.length <= 3 && letterCount(word) <= 16) return [tidy(word)];
+  const chunks = [];
+  let cur = '';
+  for (const p of parts) {
+    if (cur && (/[—–]$/.test(cur) || letterCount(cur) + letterCount(p) > CHUNK_LETTERS)) { chunks.push(cur); cur = p; }
+    else cur += p;
+  }
+  if (cur) chunks.push(cur);
+  return chunks.map(tidy);
 }
 
 export const SENTENCE_END = /[.!?…]["'”’»)\]]*$/;
 export const CLAUSE_END = /[,;:]["'”’»)\]]*$/;
-export const DASH_END = /[-–—]["'”’»)\]]*$/;
+export const DASH_END = /[–—]["'”’»)\]]*$/; // a hyphen at the end of a chunk ("longest-") is not a pause
 
 /** Position of the red anchor letter (optimal recognition point), counted in letters/digits only. */
 export function anchorIndex(word) {

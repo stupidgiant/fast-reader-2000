@@ -28,6 +28,11 @@ Menu tabs: Read · Book (stats, contents, words you looked up) · Library · Syn
 words before & after · tick sound/vibration · Flow style (*fixed focus* or calmer *line by line*) · glide ·
 reading font (Zen Kaku, OpenDyslexic, Atkinson Hyperlegible, Lexend, Literata) · text size (70–200%) · letter spacing.
 
+**Word splitting:** punctuation on its own (". . .", a lone dash) joins the word before it, ". . ." becomes "…";
+long hyphen chains ("The-Nile-is-the-longest-river…") are split into chunks of about 12 letters, while ordinary
+compounds (well-known, mother-in-law) stay whole; "said—and" splits after the dash. Books imported with older rules
+are converted automatically when the app opens, keeping paragraphs, chapters and your place (synced positions too).
+
 **Timing:** long words stay longer (+9% per letter past 6, up to 2.2×); clear pauses at commas, colons and
 sentence ends, longer at paragraph ends and headings. Reading eases in: after a long break or when you open the
 app it starts at about 55% of your speed and smoothly reaches full speed over ~30 words (shorter ramp after short pauses).
@@ -63,7 +68,7 @@ sw.js, manifest.webmanifest offline install
 
 ```
 npm install     # test tools only
-npm test        # 30 tests: text, PDF clean-up, EPUB, sync, gestures, dictionary, stats, offline list
+npm test        # 34 tests: text, PDF clean-up, EPUB, sync, gestures, dictionary, stats, offline list
 npm start       # http://localhost:4173
 ```
 

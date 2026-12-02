@@ -1,7 +1,7 @@
 // The book model. Importers produce chapters made of blocks (paragraphs and headings);
 // buildBook flattens them into one word list while remembering where every paragraph and chapter starts.
 
-import { tokenize, SENTENCE_END } from './text.js';
+import { tokenize, refine, SENTENCE_END, TOKENIZER_VERSION } from './text.js';
 
 /**
  * @param {{title?:string, author?:string, chapters:{title?:string, blocks:{kind:'p'|'h', text:string}[]}[]}} source
@@ -22,7 +22,38 @@ export function buildBook(source) {
     const fallback = firstHeading ? words.slice(firstHeading.start, Math.min(firstHeading.end, firstHeading.start + 8)).join(' ') : `Part ${chapters.length + 1}`;
     chapters.push({ title: (chapter.title || '').trim() || fallback, start: chapterStart, end: words.length, para: firstPara });
   });
-  return { title: (source.title || '').trim() || 'Untitled', author: (source.author || '').trim(), words, paras, chapters };
+  return { title: (source.title || '').trim() || 'Untitled', author: (source.author || '').trim(), words, paras, chapters, tv: TOKENIZER_VERSION };
+}
+
+/**
+ * Convert a book stored with older word-splitting rules to the current ones, keeping every paragraph and chapter.
+ * Returns the new book plus legacyMap: old word index → new word index (to translate saved/synced positions).
+ */
+export function upgradeBook(book) {
+  if ((book.tv || 1) >= TOKENIZER_VERSION) return { book, changed: false };
+  const words = [], paras = [], legacyMap = new Array(book.words.length);
+  const paraMap = new Array(book.paras.length);
+  book.paras.forEach((p, k) => {
+    const old = book.words.slice(p.start, p.end);
+    const { tokens, origin } = refine(old);
+    const start = words.length;
+    // Each old word maps to the first new word made from it; punctuation that was attached maps to its word.
+    let q = 0;
+    for (let j = 0; j < old.length; j++) {
+      while (q < origin.length && origin[q] < j) q++;
+      const target = q < origin.length && origin[q] === j ? q : Math.max(0, q - 1);
+      legacyMap[p.start + j] = start + Math.min(target, Math.max(0, tokens.length - 1));
+    }
+    for (const t of tokens) words.push(t);
+    paraMap[k] = paras.length;
+    if (tokens.length) paras.push({ start, end: words.length, kind: p.kind });
+  });
+  for (let i = 0; i < legacyMap.length; i++) if (legacyMap[i] === undefined) legacyMap[i] = i ? legacyMap[i - 1] : 0;
+  const chapters = book.chapters.map(c => {
+    const start = legacyMap[c.start] ?? 0, end = c.end >= book.words.length ? words.length : legacyMap[c.end] ?? words.length;
+    return { ...c, start, end, para: Math.min(paras.length - 1, paraMap[c.para] ?? 0) };
+  });
+  return { book: { ...book, words, paras, chapters, tv: TOKENIZER_VERSION, legacyMap }, changed: true };
 }
 
 /** Index of the last element whose .start <= i (binary search). */
