@@ -92,3 +92,14 @@ test('flick down in One word opens the dictionary; slow drags do nothing', () =>
   s.gestures.down(100, 100, 1); s.gestures.move(100, 140, 1); s.advance(900); s.gestures.up(100, 180, 1);
   assert.ok(!s.log.some(e => e[0] === 'define'), 'too slow: not a flick');
 });
+
+test('feedback: each speed step, a heads-up halfway to lock, then the lock', () => {
+  const s = setup('single');
+  s.gestures.down(100, 300, 1); s.advance(200);
+  s.gestures.move(100 + 26, 300, 1); s.gestures.move(100 + 52, 300, 1); // two steps faster
+  s.gestures.move(152, 300 - 40, 1);   // more than halfway to the lock (70 px)
+  s.gestures.move(152, 300 - 50, 1);   // still not locked, no second warning
+  s.gestures.move(152, 300 - 80, 1);   // locked
+  const types = s.log.map(e => e[0]).filter(t => ['speed', 'nearLock', 'lock'].includes(t));
+  assert.deepEqual(types, ['speed', 'speed', 'nearLock', 'lock']);
+});

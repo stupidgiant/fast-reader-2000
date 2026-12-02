@@ -9,11 +9,21 @@ test('ligatures, soft hyphens and odd spaces are cleaned', () => {
   assert.deepEqual(tokenize('  Hello,\n world.  '), ['Hello,', 'world.']);
 });
 
-test('anchor letter skips punctuation', () => {
-  assert.equal(anchorIndex('a'), 0);
-  assert.equal(anchorIndex('“Hello'), 2); // the e
-  assert.equal(anchorIndex('...'), -1);
-  assert.equal(anchorIndex('extraordinarily'), 4);
+test('focus letter: early (Spritz rule), balanced, middle; punctuation ignored', () => {
+  assert.equal(anchorIndex('a', 'early'), 0);
+  assert.equal(anchorIndex('“Hello', 'early'), 2); // the e
+  assert.equal(anchorIndex('...', 'early'), -1);
+  assert.equal(anchorIndex('extraordinarily', 'early'), 4);
+  const red = (w, m) => [...w][anchorIndex(w, m)];
+  assert.equal(red('suddenly', 'middle'), 'd', 'su d|d enly: 4th of 8 — middle, a touch left');
+  assert.equal(red('suddenly', 'balanced'), 'd');
+  assert.equal(anchorIndex('suddenly', 'middle'), 3);
+  assert.equal(anchorIndex('suddenly', 'balanced'), 2);
+  assert.equal(anchorIndex('“Hello,”', 'middle'), 3, 'the middle l of Hello, ignoring quotes');
+  assert.equal(red('incomprehensible', 'middle'), 'e', 'incompr e hensible');
+  assert.equal(red('the', 'middle'), 'h');
+  assert.equal(anchorIndex('I'), 0);
+  assert.equal(anchorIndex('suddenly'), 3, 'default is middle');
 });
 
 test('timing: long words, punctuation and paragraph ends take longer', () => {

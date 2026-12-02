@@ -72,13 +72,23 @@ export const SENTENCE_END = /[.!?…]["'”’»)\]]*$/;
 export const CLAUSE_END = /[,;:]["'”’»)\]]*$/;
 export const DASH_END = /[–—]["'”’»)\]]*$/; // a hyphen at the end of a chunk ("longest-") is not a pause
 
-/** Position of the red anchor letter (optimal recognition point), counted in letters/digits only. */
-export function anchorIndex(word) {
+/**
+ * Which letter is red (the focus letter). Counted in letters/digits only, punctuation ignored.
+ *   early    — the Spritz rule: 2nd letter for 2–5 letters, 3rd for 6–9, 4th for 10–13, 5th after (≈20–33% in)
+ *   balanced — about 35% into the word (closer to lab "optimal viewing position" results)
+ *   middle   — about 45% in: the middle letter, a touch left on even-length words (default)
+ */
+export const FOCUS_MODES = ['middle', 'balanced', 'early'];
+let focusMode = 'middle';
+export function setFocusMode(mode) { focusMode = FOCUS_MODES.includes(mode) ? mode : 'middle'; }
+export function anchorIndex(word, mode = focusMode) {
   const chars = [...word];
   const letters = [];
   chars.forEach((ch, i) => { if (/[\p{L}\p{N}]/u.test(ch)) letters.push(i); });
   if (!letters.length) return -1;
   const n = letters.length;
-  const pick = n <= 1 ? 0 : n <= 5 ? 1 : n <= 9 ? 2 : n <= 13 ? 3 : 4;
+  let pick;
+  if (mode === 'early') pick = n <= 1 ? 0 : n <= 5 ? 1 : n <= 9 ? 2 : n <= 13 ? 3 : 4;
+  else pick = Math.round((n - 1) * (mode === 'balanced' ? 0.35 : 0.45));
   return letters[Math.min(n - 1, pick)];
 }

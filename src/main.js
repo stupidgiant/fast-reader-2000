@@ -2,7 +2,7 @@
 import * as store from './store.js';
 import { importBook, formatOf, bookId } from './import/index.js';
 import { findByStart, stepSentence, sentenceStart, upgradeBook } from './book.js';
-import { TOKENIZER_VERSION } from './text.js';
+import { TOKENIZER_VERSION, setFocusMode, FOCUS_MODES } from './text.js';
 import { wordDelay, easePlan, easeAt } from './timing.js';
 import { createGestures } from './ui/gestures.js';
 import { renderSingle, fitSingle, renderContextParagraph, createFlow, createPages, escapeHtml } from './ui/views.js';
@@ -13,7 +13,7 @@ import { buildJournal, mergeWords, sessionsToStore } from './sync/journal.js';
 import * as dict from './dictionary.js';
 import { addBurst, computeStats, formatDuration } from './stats.js';
 
-export const VERSION = '3.4.0';
+export const VERSION = '3.5.0';
 if (globalThis.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
 /* ---------- small helpers ---------- */
@@ -54,6 +54,7 @@ const state = {
   flowStyle: prefs.get('flowStyle') === 'calm' ? 'calm' : 'fixed', ticks: prefs.get('ticks', 'true') === 'true',
   font: prefs.get('font', 'zen'), textSize: Number(prefs.get('textSize', 100)) || 100, spacing: Number(prefs.get('spacing', 0)) || 0,
   align: prefs.get('align2', 'anchor') === 'center' ? 'center' : 'anchor', // default: red letter fixed at the centre
+  focus: FOCUS_MODES.includes(prefs.get('focus')) ? prefs.get('focus') : 'middle',
   scrubbing: false, scrubTimer: 0, lastStop: 0, // 0 = app just opened → full ease-in
 };
 if (state.mode !== 'pages') state.lastReadingMode = state.mode;
@@ -171,8 +172,9 @@ async function saveNow() {
 
 /* ---------- gestures ---------- */
 let hudTimer, hintTimer;
-function hud(stateLabel, direction = 0) {
+function hud(stateLabel, direction = 0, lockProgress = 0) {
   clearTimeout(hudTimer);
+  $('speedHud').style.setProperty('--lock', String(gestures?.locked ? 1 : lockProgress));
   $('speedHudValue').textContent = state.wpm; $('speedHudState').textContent = stateLabel;
   const el = $('speedHud'); el.classList.add('show');
   el.classList.toggle('locked', gestures.locked); el.classList.toggle('faster', direction > 0); el.classList.toggle('slower', direction < 0);
@@ -192,7 +194,7 @@ const gestures = createGestures({
     if (!state.book) return;
     const before = state.index;
     jump(state.index + n);
-    if (state.index !== before) tickFeedback(Math.abs(state.index - before));
+    if (state.index !== before) sound.step(Math.abs(state.index - before));
   },
   scrubbing: active => {
     clearTimeout(state.scrubTimer);
@@ -202,8 +204,10 @@ const gestures = createGestures({
   define: () => define(state.index),
   feedback: e => {
     if (e.type === 'hold') { vibrate(8); hud('HOLD · ▲ LOCK'); prefs.set('hintSeen', 'true'); $('gestureHint').classList.remove('show'); }
-    else if (e.type === 'adjust') hud(e.locked ? 'LOCKED' : 'HOLD · ▲ LOCK', e.direction);
-    else if (e.type === 'lock') vibrate([12, 40, 12]);
+    else if (e.type === 'adjust') hud(e.locked ? 'LOCKED' : e.lockProgress >= 0.5 ? 'KEEP GOING ▲' : 'HOLD · ▲ LOCK', e.direction, e.lockProgress);
+    else if (e.type === 'speed') sound.speed(e.direction);
+    else if (e.type === 'nearLock') sound.nearLock();
+    else if (e.type === 'lock') sound.lock();
     else if (e.type === 'locked') { hud('LOCKED · TAP TO STOP'); hideHud(1800); }
     else if (e.type === 'release') hideHud(700);
     else if (e.type === 'stopped') { hud('STOPPED'); hideHud(900); }
@@ -330,6 +334,12 @@ function setParaOpacity(v) {
   render();
 }
 $('paraOpacity').oninput = e => setParaOpacity(+e.target.value);
+function setFocus(mode) {
+  state.focus = mode; prefs.set('focus', mode); setFocusMode(mode);
+  for (const b of $('focusChoices').children) b.classList.toggle('active', b.dataset.focus === mode);
+  flow.setBook(state.book); pages.setBook(state.book); render(); // redraw everything with the new red letters
+}
+$('focusChoices').onclick = e => { const b = e.target.closest('[data-focus]'); if (b) setFocus(b.dataset.focus); };
 function setAlign(a) {
   state.align = a; prefs.set('align2', a);
   for (const b of $('alignChoices').children) b.classList.toggle('active', b.dataset.align === a);
@@ -347,7 +357,7 @@ function setFlowStyle(style) {
 }
 $('flowChoices').onclick = e => { const b = e.target.closest('[data-flow]'); if (b) setFlowStyle(b.dataset.flow); };
 function setTicks(on) { state.ticks = on; prefs.set('ticks', on); $('tickToggle').classList.toggle('active', on); $('tickToggle').setAttribute('aria-pressed', String(on)); }
-$('tickToggle').onclick = () => { setTicks(!state.ticks); if (state.ticks) tickFeedback(1); };
+$('tickToggle').onclick = () => { setTicks(!state.ticks); if (state.ticks) sound.lock(); };
 const FONTS = { zen: 'var(--font)', opendyslexic: '"OpenDyslexic", var(--font)', atkinson: '"Atkinson Hyperlegible", var(--font)', lexend: '"Lexend", var(--font)', literata: '"Literata", Georgia, serif' };
 function setText({ font = state.font, size = state.textSize, spacing = state.spacing } = {}) {
   if (!FONTS[font]) font = 'zen';
@@ -366,26 +376,80 @@ $('fontChoices').onclick = e => { const b = e.target.closest('[data-font]'); if 
 $('textSize').oninput = e => setText({ size: +e.target.value });
 $('letterSpacing').oninput = e => setText({ spacing: +e.target.value });
 
-/* A soft mechanical tick + tiny vibration for each word you step through. */
-let audio = null, lastTick = 0;
-function tickFeedback(count = 1) {
-  if (!state.ticks) return;
-  const now = performance.now();
-  if (now - lastTick < 28) return; // very fast drags: don't machine-gun
-  lastTick = now;
-  try { navigator.vibrate?.(count > 3 ? 8 : 5); } catch { /* unsupported */ }
+/* Sounds + vibration (Menu → Read → Sounds & vibration). Short, soft, mechanical — like a dial clicking. */
+let audio = null, lastBlip = 0;
+function blip(from, to, { at = 0, length = 0.045, volume = 0.09 } = {}) {
   try {
-    audio ??= new (window.AudioContext || window.webkitAudioContext)();
-    if (audio.state === 'suspended') audio.resume();
-    const t = audio.currentTime;
-    const osc = audio.createOscillator(), gain = audio.createGain(), filter = audio.createBiquadFilter();
-    osc.type = 'triangle'; osc.frequency.setValueAtTime(1500, t); osc.frequency.exponentialRampToValueAtTime(650, t + 0.03);
-    filter.type = 'lowpass'; filter.frequency.value = 2600;
-    gain.gain.setValueAtTime(0.0001, t); gain.gain.exponentialRampToValueAtTime(0.09, t + 0.003); gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
-    osc.connect(filter).connect(gain).connect(audio.destination);
-    osc.start(t); osc.stop(t + 0.05);
+    const a = ctx(), t = a.currentTime + at;
+    const osc = a.createOscillator(), gain = a.createGain(), filter = a.createBiquadFilter();
+    osc.type = 'triangle'; osc.frequency.setValueAtTime(from, t); osc.frequency.exponentialRampToValueAtTime(to, t + length * 0.7);
+    filter.type = 'lowpass'; filter.frequency.value = 2800;
+    gain.gain.setValueAtTime(0.0001, t); gain.gain.exponentialRampToValueAtTime(volume, t + 0.003); gain.gain.exponentialRampToValueAtTime(0.0001, t + length);
+    osc.connect(filter).connect(gain).connect(a.destination);
+    osc.start(t); osc.stop(t + length + 0.01);
   } catch { /* audio unavailable */ }
 }
+function ctx() { audio ??= new (window.AudioContext || window.webkitAudioContext)(); if (audio.state === 'suspended' && !(audio instanceof OfflineAudioContext)) audio.resume(); return audio; }
+/** short filtered noise burst: the "click" of a mechanism */
+function noise({ at = 0, length = 0.015, freq = 3000, volume = 0.2 }) {
+  try {
+    const a = ctx(), t = a.currentTime + at, frames = Math.ceil(a.sampleRate * length);
+    const buf = a.createBuffer(1, frames, a.sampleRate), data = buf.getChannelData(0);
+    for (let i = 0; i < frames; i++) data[i] = (Math.random() * 2 - 1) * (1 - i / frames) ** 2;
+    const src = a.createBufferSource(), bp = a.createBiquadFilter(), g = a.createGain();
+    src.buffer = buf; bp.type = 'bandpass'; bp.frequency.value = freq; bp.Q.value = 1.2; g.gain.value = volume;
+    src.connect(bp).connect(g).connect(a.destination); src.start(t);
+  } catch { /* audio unavailable */ }
+}
+/** low falling sine: the weight of something latching */
+function thud({ at = 0, from = 180, to = 60, length = 0.1, volume = 0.3 }) {
+  try {
+    const a = ctx(), t = a.currentTime + at, o = a.createOscillator(), g = a.createGain();
+    o.type = 'sine'; o.frequency.setValueAtTime(from, t); o.frequency.exponentialRampToValueAtTime(to, t + length);
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(volume, t + 0.004); g.gain.exponentialRampToValueAtTime(0.0001, t + length);
+    o.connect(g).connect(a.destination); o.start(t); o.stop(t + length + 0.02);
+  } catch { /* audio unavailable */ }
+}
+/** soft bell: sine + quiet overtone, long gentle decay */
+function bell({ at = 0, freq = 1320, length = 0.5, volume = 0.04 }) {
+  try {
+    const a = ctx(), t = a.currentTime + at, g = a.createGain();
+    g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(volume, t + 0.006); g.gain.exponentialRampToValueAtTime(0.0001, t + length);
+    g.connect(a.destination);
+    for (const [mult, level] of [[1, 1], [2.76, 0.18]]) {
+      const o = a.createOscillator(), og = a.createGain();
+      o.type = 'sine'; o.frequency.value = freq * mult; og.gain.value = level;
+      o.connect(og).connect(g); o.start(t); o.stop(t + length + 0.02);
+    }
+  } catch { /* audio unavailable */ }
+}
+const buzz = pattern => { try { navigator.vibrate?.(pattern); } catch { /* unsupported */ } };
+const sound = {
+  /** stepping through words while stopped */
+  step(count = 1) {
+    if (!state.ticks) return;
+    const now = performance.now(); if (now - lastBlip < 28) return; lastBlip = now; // fast drags: don't machine-gun
+    buzz(count > 3 ? 8 : 5); blip(1500, 650);
+  },
+  /** each 25 wpm step while sliding: higher click = faster, lower = slower */
+  speed(direction) {
+    if (!state.ticks) return;
+    buzz(6); direction > 0 ? blip(2100, 1300, { volume: 0.08 }) : blip(900, 520, { volume: 0.08 });
+  },
+  /** halfway to the lock: a soft rising nudge */
+  nearLock() { if (!state.ticks) return; buzz(10); blip(700, 1050, { length: 0.08, volume: 0.06 }); },
+  /** locked: a mechanical "ka-chunk" — click, low latch thud, second click, then a soft two-note chime */
+  lock() {
+    if (!state.ticks) return;
+    buzz([10, 35, 28]);
+    noise({ at: 0, length: 0.012, freq: 3200, volume: 0.13 });        // ka-
+    thud({ at: 0.004, from: 190, to: 62, length: 0.11, volume: 0.15 }); // (weight)
+    noise({ at: 0.07, length: 0.018, freq: 2200, volume: 0.16 });       // -chunk
+    thud({ at: 0.072, from: 150, to: 48, length: 0.14, volume: 0.18 });
+    bell({ at: 0.11, freq: 1318.5, length: 0.55, volume: 0.035 });      // E6
+    bell({ at: 0.15, freq: 1975.5, length: 0.6, volume: 0.028 });       // B6: a fifth above, sounds "settled"
+  },
+};
 
 function renderContents() {
   const list = $('contentsList'), book = state.book;
@@ -649,7 +713,7 @@ window.addEventListener('pagehide', () => saveNow());
 
 /* ---------- start ---------- */
 document.body.classList.toggle('is-touch', matchMedia('(pointer: coarse)').matches);
-setNight(state.night); setGlide(state.glide); setCtxOpacity(state.ctxOpacity); setParaOpacity(state.paraOpacity); setAlign(state.align); setPauses(state.pauses); setFlowStyle(state.flowStyle); setTicks(state.ticks); setText(); setWpm(state.wpm); setMode(state.mode);
+setNight(state.night); setGlide(state.glide); setCtxOpacity(state.ctxOpacity); setParaOpacity(state.paraOpacity); setAlign(state.align); setFocusMode(state.focus); for (const b of $('focusChoices').children) b.classList.toggle('active', b.dataset.focus === state.focus); setPauses(state.pauses); setFlowStyle(state.flowStyle); setTicks(state.ticks); setText(); setWpm(state.wpm); setMode(state.mode);
 if (navigator.onLine) dict.fillMissing().catch(() => {});
 $('versionNote').textContent = `Stillword ${VERSION}`;
 auth.prepareAuth();
@@ -689,4 +753,9 @@ async function upgradeLibrary() {
 }
 const last = prefs.get('lastBook');
 upgradeLibrary().catch(e => console.error(e)).finally(() => { if (last) store.getBook(last).then(b => b && openBook(last)).catch(() => {}); });
-window.stillword = { state, openBook, importFile, store, jump, setMode, define, finishBook, play, stop }; // handy for debugging
+window.stillword = { state, openBook, importFile, store, jump, setMode, define, finishBook, play, stop,
+  /** debugging: render one of the feedback sounds to audio samples (used to preview them as files) */
+  async renderSound(name, seconds = 0.9) {
+    const live = audio, ticks = state.ticks; audio = new OfflineAudioContext(1, Math.ceil(44100 * seconds), 44100); state.ticks = true;
+    try { sound[name](1); return Array.from((await audio.startRendering()).getChannelData(0)); } finally { audio = live; state.ticks = ticks; }
+  } }; // handy for debugging

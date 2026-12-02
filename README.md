@@ -24,8 +24,8 @@ Views: **One word** (optionally the previous and next word, with adjustable visi
 **Flow** (the paragraph moves so the red letter never moves), **Pages** (one chapter, tap a word to start there).
 Menu tabs: Read · Book (stats, contents, words you looked up) · Library · Sync.
 
-**Read settings:** speed · pause strength (punctuation, paragraphs) · word position (*red letter at the centre* — default — or *whole word centred*) · paragraph shown faintly while paused ·
-words before & after · tick sound/vibration · Flow style (*fixed focus* or calmer *line by line*) · glide ·
+**Read settings:** focus letter (*middle* — default, *balanced* ≈35% in, *early* = Spritz rule) · speed · pause strength (punctuation, paragraphs) · word position (*red letter at the centre* — default — or *whole word centred*) · paragraph shown faintly while paused ·
+words before & after · sounds & vibration (stepping, each speed step, halfway-to-lock nudge, a mechanical lock "ka-chunk") · Flow style (*fixed focus* or calmer *line by line*) · glide ·
 reading font (Zen Kaku, OpenDyslexic, Atkinson Hyperlegible, Lexend, Literata) · text size (70–200%) · letter spacing.
 
 **Word splitting:** punctuation on its own (". . .", a lone dash) joins the word before it, ". . ." becomes "…";
@@ -68,7 +68,7 @@ sw.js, manifest.webmanifest offline install
 
 ```
 npm install     # test tools only
-npm test        # 34 tests: text, PDF clean-up, EPUB, sync, gestures, dictionary, stats, offline list
+npm test        # 35 tests: text, PDF clean-up, EPUB, sync, gestures, dictionary, stats, offline list
 npm start       # http://localhost:4173
 ```
 

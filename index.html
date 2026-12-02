@@ -46,6 +46,7 @@
             <span class="speed-value"><b id="speedHudValue">250</b> WPM</span>
             <span class="speed-arrow right">▶</span>
             <span class="speed-state" id="speedHudState">HOLD</span>
+            <span class="lock-meter" aria-hidden="true"><span></span></span>
           </div>
           <p class="gesture-hint" id="gestureHint">Hold to read · slide ◀ ▶ for speed · swipe ▲ to lock · tap to stop</p>
         </div>
@@ -90,6 +91,13 @@
         </div>
         <button class="nier-button" id="nightToggle" type="button" aria-pressed="false"><span class="sq"></span>Night mode</button>
 
+        <h3 class="menu-section">Focus letter</h3>
+        <div class="choice-list" id="focusChoices">
+          <button class="nier-button" data-focus="middle" type="button"><span class="sq"></span>Middle <small>default</small></button>
+          <button class="nier-button" data-focus="balanced" type="button"><span class="sq"></span>Balanced <small>about a third in</small></button>
+          <button class="nier-button" data-focus="early" type="button"><span class="sq"></span>Early <small>Spritz-style</small></button>
+        </div>
+
         <h3 class="menu-section">One word</h3>
         <div class="choice-list" id="alignChoices">
           <button class="nier-button" data-align="anchor" type="button"><span class="sq"></span>Red letter at the centre</button>
@@ -99,7 +107,7 @@
         <input class="menu-range" id="paraOpacity" type="range" min="0" max="80" step="5" value="30" aria-label="How visible the paragraph is while paused" />
         <label class="menu-row" for="ctxOpacity"><span>Words before &amp; after</span><span><output id="ctxOpacityOutput">Off</output></span></label>
         <input class="menu-range" id="ctxOpacity" type="range" min="0" max="80" step="5" value="0" aria-label="How visible the previous and next words are" />
-        <button class="nier-button" id="tickToggle" type="button" aria-pressed="true"><span class="sq"></span>Tick sound &amp; vibration when stepping</button>
+        <button class="nier-button" id="tickToggle" type="button" aria-pressed="true"><span class="sq"></span>Sounds &amp; vibration <small>stepping · speed · lock</small></button>
 
         <h3 class="menu-section">Flow</h3>
         <div class="choice-list" id="flowChoices">

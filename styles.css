@@ -129,6 +129,10 @@ body.dragging .empty-state { outline:1px dashed var(--ink); outline-offset:24px;
 .speed-hud.faster .speed-arrow.right, .speed-hud.slower .speed-arrow.left { color:var(--anchor); }
 .speed-state { font-size:11px; padding:2px 8px; border:1px solid var(--line); }
 .speed-hud.locked .speed-state { background:var(--select); color:var(--select-ink); border-color:var(--select); }
+/* fills up as you swipe up towards the lock */
+.lock-meter { width:6px; height:26px; border:1px solid var(--line); display:flex; align-items:flex-end; }
+.lock-meter span { display:block; width:100%; height:calc(var(--lock, 0) * 100%); background:var(--anchor); transition:height .08s linear; }
+.speed-hud.locked .lock-meter span { background:var(--ink); }
 .gesture-hint { grid-area:1/1; place-self:end center; margin:0 0 5%; font-size:11px; letter-spacing:.14em; color:var(--ink-soft); text-transform:uppercase; text-align:center; padding:0 20px; opacity:0; transition:opacity .4s; pointer-events:none; }
 .gesture-hint.show { opacity:1; }
 

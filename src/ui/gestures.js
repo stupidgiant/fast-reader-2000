@@ -60,9 +60,14 @@ export function createGestures(host, options = {}) {
       g.x = x; g.y = y;
       if (g.kind === 'holding') {
         const wpm = clamp(g.baseWpm + Math.trunc(dx / o.pxPerStep) * o.wpmStep);
-        if (wpm !== host.getWpm()) host.setWpm(wpm);
+        const before = host.getWpm();
+        if (wpm !== before) { host.setWpm(wpm); host.feedback({ type: 'speed', wpm, direction: Math.sign(wpm - before) }); }
+        // How close the upward swipe is to locking (0 → 1). Halfway there, give a heads-up once per hold.
+        const lockProgress = locked ? 1 : Math.max(0, Math.min(1, dy / o.lockDy));
+        if (!locked && lockProgress >= 0.5 && !g.warned) { g.warned = true; host.feedback({ type: 'nearLock', wpm, lockProgress }); }
+        if (!locked && lockProgress < 0.3) g.warned = false; // moved back down: warn again next time
         if (!locked && dy < o.lockDy) { locked = true; host.feedback({ type: 'lock', wpm, locked }); }
-        host.feedback({ type: 'adjust', wpm, locked, direction: Math.sign(wpm - g.baseWpm) });
+        host.feedback({ type: 'adjust', wpm, locked, direction: Math.sign(wpm - g.baseWpm), lockProgress: locked ? 1 : lockProgress });
         return;
       }
       if ((g.kind === 'pressing' || g.kind === 'stopTap') && Math.hypot(dx, dy) > o.slop) {
