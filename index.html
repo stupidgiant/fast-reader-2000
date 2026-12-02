@@ -29,6 +29,7 @@
           </div>
 
           <div class="view view-single" id="singleView">
+            <p class="context-para" id="contextPara" aria-hidden="true"></p>
             <span class="focus-tick top" aria-hidden="true"></span>
             <p class="single-word" id="singleWord"></p>
             <span class="focus-tick bottom" aria-hidden="true"></span>
@@ -77,7 +78,10 @@
           <button class="nier-button square" id="nextSentence" type="button" aria-label="Next sentence">▶</button>
         </div>
         <label class="menu-row" for="speed"><span>Speed</span><span><output id="speedOutput">250</output> wpm</span></label>
-        <input id="speed" type="range" min="100" max="900" step="25" value="250" aria-label="Words per minute" />
+        <input class="menu-range" id="speed" type="range" min="100" max="900" step="25" value="250" aria-label="Words per minute" />
+        <label class="menu-row" for="pauses"><span>Pauses <small class="hint">(punctuation, paragraphs)</small></span><span><output id="pausesOutput">Normal</output></span></label>
+        <input class="menu-range" id="pauses" type="range" min="0.5" max="2.5" step="0.25" value="1" aria-label="Pause strength" />
+
         <h3 class="menu-section">View</h3>
         <div class="choice-list" id="modeChoices">
           <button class="nier-button" data-mode="single" type="button"><span class="sq"></span>One word</button>
@@ -85,16 +89,41 @@
           <button class="nier-button" data-mode="pages" type="button"><span class="sq"></span>Pages</button>
         </div>
         <button class="nier-button" id="nightToggle" type="button" aria-pressed="false"><span class="sq"></span>Night mode</button>
-        <label class="menu-row" for="ctxOpacity"><span>Words before &amp; after <small class="hint">(One word)</small></span><span><output id="ctxOpacityOutput">Off</output></span></label>
-        <input id="ctxOpacity" type="range" min="0" max="80" step="5" value="0" aria-label="How visible the previous and next words are" />
-        <button class="nier-button flow-only" id="glideToggle" type="button" aria-pressed="false"><span class="sq"></span>Glide between words (Flow)</button>
+
+        <h3 class="menu-section">One word</h3>
+        <label class="menu-row" for="paraOpacity"><span>Paragraph when paused</span><span><output id="paraOpacityOutput">30%</output></span></label>
+        <input class="menu-range" id="paraOpacity" type="range" min="0" max="80" step="5" value="30" aria-label="How visible the paragraph is while paused" />
+        <label class="menu-row" for="ctxOpacity"><span>Words before &amp; after</span><span><output id="ctxOpacityOutput">Off</output></span></label>
+        <input class="menu-range" id="ctxOpacity" type="range" min="0" max="80" step="5" value="0" aria-label="How visible the previous and next words are" />
+        <button class="nier-button" id="tickToggle" type="button" aria-pressed="true"><span class="sq"></span>Tick sound &amp; vibration when stepping</button>
+
+        <h3 class="menu-section">Flow</h3>
+        <div class="choice-list" id="flowChoices">
+          <button class="nier-button" data-flow="fixed" type="button"><span class="sq"></span>Fixed focus — the text moves every word</button>
+          <button class="nier-button" data-flow="calm" type="button"><span class="sq"></span>Line by line — calmer, less motion</button>
+        </div>
+        <button class="nier-button" id="glideToggle" type="button" aria-pressed="false"><span class="sq"></span>Glide between words (fixed focus)</button>
+
+        <h3 class="menu-section">Text</h3>
+        <div class="font-choices" id="fontChoices">
+          <button class="nier-button" data-font="zen" type="button" style="font-family:'Zen Kaku'"><span class="sq"></span>Zen Kaku <small>default</small></button>
+          <button class="nier-button" data-font="opendyslexic" type="button" style="font-family:'OpenDyslexic'"><span class="sq"></span>OpenDyslexic <small>dyslexia</small></button>
+          <button class="nier-button" data-font="atkinson" type="button" style="font-family:'Atkinson Hyperlegible'"><span class="sq"></span>Atkinson Hyperlegible <small>clear letters</small></button>
+          <button class="nier-button" data-font="lexend" type="button" style="font-family:'Lexend'"><span class="sq"></span>Lexend <small>reading fluency</small></button>
+          <button class="nier-button" data-font="literata" type="button" style="font-family:'Literata'"><span class="sq"></span>Literata <small>book serif</small></button>
+        </div>
+        <label class="menu-row" for="textSize"><span>Size</span><span><output id="textSizeOutput">100%</output></span></label>
+        <input class="menu-range" id="textSize" type="range" min="70" max="200" step="5" value="100" aria-label="Text size" />
+        <label class="menu-row" for="letterSpacing"><span>Letter spacing</span><span><output id="letterSpacingOutput">Normal</output></span></label>
+        <input class="menu-range" id="letterSpacing" type="range" min="0" max="20" step="1" value="0" aria-label="Letter spacing" />
+
         <h3 class="menu-section">Controls</h3>
         <ul class="help-list">
           <li><b>Hold</b> the screen to read, let go to pause</li>
           <li>While holding: slide <b>right</b> faster, <b>left</b> slower</li>
           <li>While holding: swipe <b>up</b> to lock — keeps reading after you let go</li>
           <li><b>Tap</b> to stop</li>
-          <li>Quick flick ◀ ▶ (One word): next / previous sentence</li>
+          <li>Stopped (One word): <b>drag ◀ ▶</b> to step back or ahead word by word</li>
           <li>Flow: drag to look around, tap a word to jump there</li>
           <li><b>Dictionary:</b> flick <b>down</b> (One word) · double-tap a word (Flow) · long-press a word (Pages)</li>
           <li class="desktop-only"><kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> word · <kbd>J</kbd><kbd>K</kbd> sentence · <kbd>D</kbd> dictionary · <kbd>M</kbd> menu</li>

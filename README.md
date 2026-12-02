@@ -14,6 +14,7 @@ with optional Google Drive sync between devices.
 | While holding, swipe **up** | **Locks** — keeps reading after you let go |
 | **Tap** | Stops |
 | Quick flick ◀ ▶ (One word) | Next / previous sentence |
+| Stopped: **drag ◀ ▶** (One word) | Step back / ahead word by word (soft tick + vibration) |
 | Flick **down** (One word) | Dictionary for the current word |
 | Flow: drag · tap · double-tap a word | Look around · jump there · dictionary |
 | Pages: tap · long-press a word | Start reading there · dictionary |
@@ -22,6 +23,16 @@ with optional Google Drive sync between devices.
 Views: **One word** (optionally the previous and next word, with adjustable visibility under Read → *Words before & after*; very long words shrink to fit, the red letter stays centred),
 **Flow** (the paragraph moves so the red letter never moves), **Pages** (one chapter, tap a word to start there).
 Menu tabs: Read · Book (stats, contents, words you looked up) · Library · Sync.
+
+**Read settings:** speed · pause strength (punctuation, paragraphs) · paragraph shown faintly while paused ·
+words before & after · tick sound/vibration · Flow style (*fixed focus* or calmer *line by line*) · glide ·
+reading font (Zen Kaku, OpenDyslexic, Atkinson Hyperlegible, Lexend, Literata) · text size (70–200%) · letter spacing.
+
+**Timing:** long words stay longer (+9% per letter past 6, up to 2.2×); clear pauses at commas, colons and
+sentence ends, longer at paragraph ends and headings. Reading eases in: after a long break or when you open the
+app it starts at about 55% of your speed and smoothly reaches full speed over ~30 words (shorter ramp after short pauses).
+
+**Updates:** when a new version has downloaded, Stillword asks *Update now?* — no need to close anything.
 
 **Dictionary** — Wiktionary (English, Spanish and more, free). Every word you look up is saved per book;
 looked-up meanings are kept on the device, and words looked up offline get their meaning next time you're online.
@@ -52,7 +63,7 @@ sw.js, manifest.webmanifest offline install
 
 ```
 npm install     # test tools only
-npm test        # 29 tests: text, PDF clean-up, EPUB, sync, gestures, dictionary, stats, offline list
+npm test        # 30 tests: text, PDF clean-up, EPUB, sync, gestures, dictionary, stats, offline list
 npm start       # http://localhost:4173
 ```
 
@@ -76,4 +87,4 @@ Any new address the app is opened from must be added there, or sign-in fails.
 
 Published at **https://stupidgiant.github.io/fast-reader-2000/** (GitHub Pages, branch `main`, root).
 
-Third-party code: PDF.js (Apache-2.0), fflate (MIT), Zen Kaku Gothic New font (SIL OFL) — licences in `vendor/` (PDF.js keeps its licence in the file header).
+Third-party code: PDF.js (Apache-2.0), fflate (MIT), fonts Zen Kaku Gothic New, OpenDyslexic, Atkinson Hyperlegible, Lexend, Literata (all SIL OFL) — licences in `vendor/` (PDF.js keeps its licence in the file header).

@@ -8,7 +8,7 @@ function setup(mode = 'single') {
   const host = {
     isPlaying: () => playing, play: () => (playing = true), stop: () => { playing = false; },
     getWpm: () => wpm, setWpm: v => { wpm = v; }, mode: () => mode,
-    pan: (dx, dy) => log.push(['pan', dx, dy]), sentence: d => log.push(['sentence', d]), define: () => log.push(['define']), feedback: e => log.push([e.type]),
+    pan: (dx, dy) => log.push(['pan', dx, dy]), sentence: d => log.push(['sentence', d]), define: () => log.push(['define']), scrub: n => log.push(['scrub', n]), scrubbing: a => log.push(['scrubbing', a]), feedback: e => log.push([e.type]),
     setTimer: (fn, ms) => { const h = { fn, at: t + ms }; timers.push(h); return h; }, clearTimer: h => { timers = timers.filter(x => x !== h); }, now: () => t,
   };
   const advance = ms => { t += ms; for (const h of timers.filter(h => h.at <= t)) { timers = timers.filter(x => x !== h); h.fn(); } };
@@ -53,16 +53,30 @@ test('speed stays within limits', () => {
   assert.equal(state().wpm, 100);
 });
 
-test('quick sideways swipe jumps sentences in One word; drags pan in Flow', () => {
+test('when stopped, dragging sideways in One word steps through words; Flow drags pan', () => {
   let s = setup('single');
-  s.gestures.down(200, 100, 1); s.advance(50); s.gestures.move(140, 100, 1); s.gestures.up(120, 100, 1);
-  assert.deepEqual(s.log.at(-1), ['sentence', 1]);
-  assert.equal(s.state().playing, false);
+  s.gestures.down(300, 100, 1); s.advance(50);
+  s.gestures.move(290, 100, 1);           // past the slop: scrubbing starts
+  s.gestures.move(300 - 30 * 3, 102, 1);  // dragged left 3 words → forward 3
+  s.gestures.move(300 + 30 * 2, 100, 1);  // back past the start → 2 words back from where we began
+  assert.deepEqual(s.gestures.up(360, 100, 1), { suppressClick: true });
+  assert.deepEqual(s.log.filter(e => e[0].startsWith('scrub')), [['scrubbing', true], ['scrub', 3], ['scrub', -5], ['scrubbing', false]]);
+  assert.equal(s.state().playing, false, 'scrubbing never starts reading');
   s = setup('flow');
   s.gestures.down(200, 100, 1); s.gestures.move(200, 130, 1); s.gestures.move(200, 150, 1);
   assert.deepEqual(s.log.filter(e => e[0] === 'pan').length, 2);
   assert.deepEqual(s.gestures.up(200, 150, 1), { suppressClick: true });
   assert.equal(s.state().playing, false, 'panning never starts reading');
+});
+
+test('a tap while reading, then a drag, stops and scrubs', () => {
+  const s = setup('single');
+  s.gestures.down(100, 100, 1); s.advance(200); s.gestures.up(100, 100, 1); // hold+release... paused
+  s.gestures.down(100, 100, 2); s.advance(200); s.gestures.move(100, 20, 2); s.gestures.up(100, 20, 2); // locked
+  assert.equal(s.state().playing, true);
+  s.gestures.down(300, 100, 3); s.gestures.move(240, 100, 3); s.gestures.up(240, 100, 3);
+  assert.equal(s.state().playing, false);
+  assert.deepEqual(s.log.filter(e => e[0] === 'scrub'), [['scrub', 2]]);
 });
 
 test('Pages view ignores gestures (normal scrolling)', () => {

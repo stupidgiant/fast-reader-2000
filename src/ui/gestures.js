@@ -3,10 +3,11 @@
 //   idle ──press──▶ pressing ──held 180 ms──▶ holding (reading) ──release──▶ idle (paused)
 //                      │                         │  slide ◀ ▶ : speed
 //                      │                         └─ swipe ▲   : locked ──release──▶ reading on its own
-//                      └─ moved early ─▶ swipe (One word: ◀ ▶ sentence, ▼ dictionary) / pan (Flow: look around)
+//                      └─ moved early ─▶ One word: drag ◀ ▶ = step through words (scrub), flick ▼ = dictionary
+//                                         Flow: drag = look around
 //   reading on its own (locked or keyboard) ──tap──▶ stopped
 
-export const DEFAULTS = { holdMs: 180, slop: 10, lockDy: -70, pxPerStep: 26, wpmStep: 25, minWpm: 100, maxWpm: 900, swipeMs: 450, swipeMinPx: 50 };
+export const DEFAULTS = { holdMs: 180, slop: 10, lockDy: -70, pxPerStep: 26, wpmStep: 25, minWpm: 100, maxWpm: 900, swipeMs: 450, swipeMinPx: 50, pxPerWord: 30 };
 
 /**
  * @param {object} host
@@ -19,6 +20,8 @@ export const DEFAULTS = { holdMs: 180, slop: 10, lockDy: -70, pxPerStep: 26, wpm
  * @param {(dx:number, dy:number)=>void} host.pan
  * @param {(direction:1|-1)=>void} host.sentence
  * @param {()=>void} [host.define]   flick down in One word: look up the current word
+ * @param {(steps:number)=>void} [host.scrub]  drag sideways in One word: move this many words (negative = back)
+ * @param {(active:boolean)=>void} [host.scrubbing]  scrubbing started / ended
  * @param {(event:{type:string, locked?:boolean, wpm?:number, direction?:number})=>void} host.feedback  HUD, hints, vibration
  * @param {(fn:Function, ms:number)=>any} [host.setTimer]
  * @param {(handle:any)=>void} [host.clearTimer]
@@ -65,9 +68,16 @@ export function createGestures(host, options = {}) {
       if ((g.kind === 'pressing' || g.kind === 'stopTap') && Math.hypot(dx, dy) > o.slop) {
         clearTimer(g.timer);
         if (g.kind === 'stopTap') { host.stop(); locked = false; }
-        g.kind = host.mode() === 'flow' ? 'pan' : 'swipe';
+        if (host.mode() === 'flow') g.kind = 'pan';
+        else if (Math.abs(dx) >= Math.abs(dy)) { g.kind = 'scrub'; g.applied = 0; host.scrubbing?.(true); }
+        else g.kind = 'swipe';
       }
       if (g.kind === 'pan') host.pan(stepX, stepY);
+      if (g.kind === 'scrub') {
+        // Dragging right reveals the past (like pulling the text back), dragging left moves ahead.
+        const target = -Math.trunc((x - g.x0) / o.pxPerWord);
+        if (target !== g.applied) { host.scrub?.(target - g.applied); g.applied = target; }
+      }
     },
     /** @returns {{suppressClick:boolean}} whether a following click should be ignored */
     up(x, y, id, cancelled = false) {
@@ -84,11 +94,11 @@ export function createGestures(host, options = {}) {
           return { suppressClick: true };
         case 'pan':
           return { suppressClick: true };
+        case 'scrub':
+          host.scrubbing?.(false);
+          return { suppressClick: true };
         case 'swipe':
-          if (!cancelled && now() - cur.t0 < o.swipeMs) {
-            if (Math.abs(dx) > o.swipeMinPx && Math.abs(dx) > Math.abs(dy) * 1.5) host.sentence(dx < 0 ? 1 : -1);
-            else if (dy > o.swipeMinPx && dy > Math.abs(dx) * 1.5) host.define?.(); // flick down: look the word up
-          }
+          if (!cancelled && now() - cur.t0 < o.swipeMs && dy > o.swipeMinPx && dy > Math.abs(dx) * 1.5) host.define?.(); // flick down: look the word up
           return { suppressClick: true };
         default: // a short tap while paused
           if (!cancelled) host.feedback({ type: 'tap' });

@@ -2,9 +2,9 @@
 import * as store from './store.js';
 import { importBook, formatOf, bookId } from './import/index.js';
 import { findByStart, stepSentence, sentenceStart } from './book.js';
-import { wordDelay } from './timing.js';
+import { wordDelay, easePlan, easeAt } from './timing.js';
 import { createGestures } from './ui/gestures.js';
-import { renderSingle, fitSingle, createFlow, createPages, escapeHtml } from './ui/views.js';
+import { renderSingle, fitSingle, renderContextParagraph, createFlow, createPages, escapeHtml } from './ui/views.js';
 import { createDrive } from './sync/drive.js';
 import { syncAll } from './sync/sync.js';
 import * as auth from './sync/auth.js';
@@ -12,7 +12,7 @@ import { buildJournal, mergeWords, sessionsToStore } from './sync/journal.js';
 import * as dict from './dictionary.js';
 import { addBurst, computeStats, formatDuration } from './stats.js';
 
-export const VERSION = '3.2.1';
+export const VERSION = '3.3.0';
 if (globalThis.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
 /* ---------- small helpers ---------- */
@@ -48,6 +48,11 @@ const state = {
   lastReadingMode: 'single', night: prefs.get('night') === 'true', glide: prefs.get('glide') === 'true',
   progress: null, saveTimer: 0, suppressClick: false,
   ctxOpacity: Math.max(0, Math.min(80, Number(prefs.get('ctxOpacity', 0)) || 0)), burst: null, session: null,
+  paraOpacity: Math.max(0, Math.min(80, Number(prefs.get('paraOpacity', 30)))),
+  pauses: Math.max(0.5, Math.min(2.5, Number(prefs.get('pauses', 1)) || 1)),
+  flowStyle: prefs.get('flowStyle') === 'calm' ? 'calm' : 'fixed', ticks: prefs.get('ticks', 'true') === 'true',
+  font: prefs.get('font', 'zen'), textSize: Number(prefs.get('textSize', 100)) || 100, spacing: Number(prefs.get('spacing', 0)) || 0,
+  scrubbing: false, scrubTimer: 0, lastStop: 0, // 0 = app just opened → full ease-in
 };
 if (state.mode !== 'pages') state.lastReadingMode = state.mode;
 function clampWpm(v) { return Number.isFinite(v) ? Math.max(100, Math.min(900, Math.round(v / 25) * 25)) : 300; }
@@ -63,11 +68,13 @@ function render({ scrollPages = false, animate = false } = {}) {
   const para = book.paras[findByStart(book.paras, i)];
   const c = findByStart(book.chapters, i), chapter = book.chapters[c];
   if (state.mode === 'single') {
-    const show = state.ctxOpacity > 0;
+    const show = state.ctxOpacity > 0 || state.scrubbing; // stepping through words always shows them
     const prev = show && para && i > para.start ? book.words[i - 1] : '';
     const next = show && para && i < para.end - 1 ? book.words[i + 1] : '';
     $('singleWord').classList.toggle('heading', para?.kind === 'h');
     renderSingle($('singleWord'), word, prev, next);
+    if (state.paraOpacity > 0 && !state.playing) renderContextParagraph($('contextPara'), book, i);
+    else if (!state.playing) $('contextPara').innerHTML = '';
   }
   else if (state.mode === 'flow') flow.show(i, animate);
   else pages.show(i, { scroll: scrollPages });
@@ -104,7 +111,8 @@ async function keepAwake(on) {
 function delayFor(i) {
   const book = state.book, para = book.paras[findByStart(book.paras, i)];
   const lastOfPara = para && i === para.end - 1;
-  return wordDelay(book.words[i], state.wpm, { paragraphEnd: lastOfPara && para.kind === 'p', heading: lastOfPara && para.kind === 'h' });
+  const ease = state.burst ? easeAt(state.burst.ease, i - state.burst.startIndex) : 1;
+  return wordDelay(book.words[i], state.wpm, { paragraphEnd: lastOfPara && para.kind === 'p', heading: lastOfPara && para.kind === 'h', pauses: state.pauses, ease });
 }
 function tick() {
   if (state.index >= state.book.words.length - 1) { stop(); finishBook(); return; }
@@ -115,16 +123,21 @@ function tick() {
 function play() {
   if (!state.book || state.playing || state.mode === 'pages') return false;
   state.playing = true; flow.recenter(false); $('recenter').hidden = true;
-  state.burst = { bookId: state.book.id, start: Date.now(), startIndex: state.index };
+  // Ease back in: the longer since you last read (on this device), the gentler the start.
+  const away = state.lastStop ? Date.now() - state.lastStop : Infinity;
+  state.burst = { bookId: state.book.id, start: Date.now(), startIndex: state.index, ease: easePlan(away) };
+  $('stage').classList.add('reading');
   $('playIcon').textContent = '❚❚'; $('playText').textContent = 'Pause';
   state.timer = setTimeout(tick, delayFor(state.index));
   keepAwake(true);
   return true;
 }
 function stop() {
-  if (state.playing) { saveNow(); endBurst(); }
+  if (state.playing) { saveNow(); endBurst(); state.lastStop = Date.now(); }
   state.playing = false; clearTimeout(state.timer); gestures.reset();
   clearTimeout(hudTimer); $('speedHud').classList.remove('show');
+  $('stage').classList.remove('reading');
+  if (state.book && state.mode === 'single') render(); // bring the paused paragraph back
   $('playIcon').textContent = '▶'; $('playText').textContent = 'Play';
   keepAwake(false);
 }
@@ -173,6 +186,17 @@ const gestures = createGestures({
   isPlaying: () => state.playing, play, stop, getWpm: () => state.wpm, setWpm, mode: () => state.mode,
   pan: (dx, dy) => { stop(); $('recenter').hidden = !flow.pan(dx, dy); },
   sentence: d => { if (state.book) jump(stepSentence(state.book, state.index, d)); },
+  scrub: n => {
+    if (!state.book) return;
+    const before = state.index;
+    jump(state.index + n);
+    if (state.index !== before) tickFeedback(Math.abs(state.index - before));
+  },
+  scrubbing: active => {
+    clearTimeout(state.scrubTimer);
+    if (active) { state.scrubbing = true; render(); }
+    else state.scrubTimer = setTimeout(() => { state.scrubbing = false; render(); }, 1500); // neighbours linger briefly
+  },
   define: () => define(state.index),
   feedback: e => {
     if (e.type === 'hold') { vibrate(8); hud('HOLD · ▲ LOCK'); prefs.set('hintSeen', 'true'); $('gestureHint').classList.remove('show'); }
@@ -291,6 +315,63 @@ function setCtxOpacity(v) {
   render();
 }
 $('ctxOpacity').oninput = e => setCtxOpacity(+e.target.value);
+function setParaOpacity(v) {
+  state.paraOpacity = v; prefs.set('paraOpacity', v);
+  $('paraOpacity').value = v; $('paraOpacityOutput').value = v ? `${v}%` : 'Off';
+  $('contextPara').style.setProperty('--para-opacity', String(v / 100));
+  render();
+}
+$('paraOpacity').oninput = e => setParaOpacity(+e.target.value);
+const PAUSE_NAMES = { 0.5: 'Light', 0.75: 'Lighter', 1: 'Normal', 1.25: 'Longer', 1.5: 'Long', 1.75: 'Longer still', 2: 'Very long', 2.25: 'Very long', 2.5: 'Longest' };
+function setPauses(v) { state.pauses = v; prefs.set('pauses', v); $('pauses').value = v; $('pausesOutput').value = `${PAUSE_NAMES[v] || ''} ×${v}`; }
+$('pauses').oninput = e => setPauses(+e.target.value);
+function setFlowStyle(style) {
+  state.flowStyle = style; prefs.set('flowStyle', style);
+  for (const b of $('flowChoices').children) b.classList.toggle('active', b.dataset.flow === style);
+  $('glideToggle').disabled = style === 'calm';
+  flow.setCalm(style === 'calm');
+}
+$('flowChoices').onclick = e => { const b = e.target.closest('[data-flow]'); if (b) setFlowStyle(b.dataset.flow); };
+function setTicks(on) { state.ticks = on; prefs.set('ticks', on); $('tickToggle').classList.toggle('active', on); $('tickToggle').setAttribute('aria-pressed', String(on)); }
+$('tickToggle').onclick = () => { setTicks(!state.ticks); if (state.ticks) tickFeedback(1); };
+const FONTS = { zen: 'var(--font)', opendyslexic: '"OpenDyslexic", var(--font)', atkinson: '"Atkinson Hyperlegible", var(--font)', lexend: '"Lexend", var(--font)', literata: '"Literata", Georgia, serif' };
+function setText({ font = state.font, size = state.textSize, spacing = state.spacing } = {}) {
+  if (!FONTS[font]) font = 'zen';
+  Object.assign(state, { font, textSize: size, spacing });
+  prefs.set('font', font); prefs.set('textSize', size); prefs.set('spacing', spacing);
+  const root = document.documentElement.style;
+  root.setProperty('--read-font', FONTS[font]); root.setProperty('--read-scale', String(size / 100)); root.setProperty('--read-spacing', `${spacing / 100}em`);
+  for (const b of $('fontChoices').children) b.classList.toggle('active', b.dataset.font === font);
+  $('textSize').value = size; $('textSizeOutput').value = `${size}%`;
+  $('letterSpacing').value = spacing; $('letterSpacingOutput').value = spacing ? `+${spacing}%` : 'Normal';
+  const family = { zen: 'Zen Kaku', opendyslexic: 'OpenDyslexic', atkinson: 'Atkinson Hyperlegible', lexend: 'Lexend', literata: 'Literata' }[font];
+  document.fonts?.load?.(`500 40px "${family}"`).then(() => { render(); flow.reposition(); }, () => {});
+  render(); flow.reposition();
+}
+$('fontChoices').onclick = e => { const b = e.target.closest('[data-font]'); if (b) setText({ font: b.dataset.font }); };
+$('textSize').oninput = e => setText({ size: +e.target.value });
+$('letterSpacing').oninput = e => setText({ spacing: +e.target.value });
+
+/* A soft mechanical tick + tiny vibration for each word you step through. */
+let audio = null, lastTick = 0;
+function tickFeedback(count = 1) {
+  if (!state.ticks) return;
+  const now = performance.now();
+  if (now - lastTick < 28) return; // very fast drags: don't machine-gun
+  lastTick = now;
+  try { navigator.vibrate?.(count > 3 ? 8 : 5); } catch { /* unsupported */ }
+  try {
+    audio ??= new (window.AudioContext || window.webkitAudioContext)();
+    if (audio.state === 'suspended') audio.resume();
+    const t = audio.currentTime;
+    const osc = audio.createOscillator(), gain = audio.createGain(), filter = audio.createBiquadFilter();
+    osc.type = 'triangle'; osc.frequency.setValueAtTime(1500, t); osc.frequency.exponentialRampToValueAtTime(650, t + 0.03);
+    filter.type = 'lowpass'; filter.frequency.value = 2600;
+    gain.gain.setValueAtTime(0.0001, t); gain.gain.exponentialRampToValueAtTime(0.09, t + 0.003); gain.gain.exponentialRampToValueAtTime(0.0001, t + 0.045);
+    osc.connect(filter).connect(gain).connect(audio.destination);
+    osc.start(t); osc.stop(t + 0.05);
+  } catch { /* audio unavailable */ }
+}
 
 function renderContents() {
   const list = $('contentsList'), book = state.book;
@@ -308,7 +389,8 @@ const fmtDate = t => new Date(t).toLocaleDateString([], { day: 'numeric', month:
 const fmtDay = key => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString([], { day: 'numeric', month: 'short' }); };
 async function bookStats() {
   const book = state.book;
-  endBurst(); if (state.playing) state.burst = { bookId: book.id, start: Date.now(), startIndex: state.index };
+  // Close the current burst so stats include it; keep reading at full speed (no new ease-in).
+  endBurst(); if (state.playing) state.burst = { bookId: book.id, start: Date.now(), startIndex: state.index, ease: { words: 0, startSpeed: 1 } };
   const sessions = await store.listSessions(book.id).catch(() => []);
   const lookups = dict.listWords().filter(w => w.bookId === book.id).length;
   return computeStats(sessions, { totalWords: book.words.length, index: state.index, addedAt: book.addedAt, lookups, finishedAt: state.progress?.finishedAt });
@@ -552,16 +634,28 @@ window.addEventListener('pagehide', () => saveNow());
 
 /* ---------- start ---------- */
 document.body.classList.toggle('is-touch', matchMedia('(pointer: coarse)').matches);
-setNight(state.night); setGlide(state.glide); setCtxOpacity(state.ctxOpacity); setWpm(state.wpm); setMode(state.mode);
+setNight(state.night); setGlide(state.glide); setCtxOpacity(state.ctxOpacity); setParaOpacity(state.paraOpacity); setPauses(state.pauses); setFlowStyle(state.flowStyle); setTicks(state.ticks); setText(); setWpm(state.wpm); setMode(state.mode);
 if (navigator.onLine) dict.fillMissing().catch(() => {});
 $('versionNote').textContent = `Stillword ${VERSION}`;
 auth.prepareAuth();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  // Updates: a new version downloads in the background; we offer it, and apply it on your yes.
+  const offerUpdate = async worker => {
+    if (!worker || !navigator.serviceWorker.controller) return;
+    const yes = await ask('New version ready', 'An update for Stillword has downloaded. Update now? Your books and places are kept.', [{ label: 'Update now', value: true }, { label: 'Later', value: false }]);
+    if (yes) { await saveNow(); worker.postMessage('activate-now'); }
+  };
+  let reloading = false;
+  navigator.serviceWorker.addEventListener('controllerchange', () => { if (!reloading) { reloading = true; location.reload(); } });
   navigator.serviceWorker.register('sw.js').then(reg => {
+    if (reg.waiting) offerUpdate(reg.waiting);
     reg.addEventListener('updatefound', () => {
       const w = reg.installing;
-      w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) toast('A new version is ready. Close and reopen Stillword to use it.', '', 6000); });
+      w?.addEventListener('statechange', () => { if (w.state === 'installed') offerUpdate(w); });
     });
+    const check = () => { if (navigator.onLine) reg.update().catch(() => {}); };
+    setInterval(check, 30 * 60 * 1000);
+    document.addEventListener('visibilitychange', () => { if (!document.hidden) check(); });
   }).catch(() => {});
 }
 const last = prefs.get('lastBook');

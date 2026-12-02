@@ -41,6 +41,9 @@ export function fitSingle(el) {
 const FOCUS = { x: 0.5, y: 0.42 }, BEFORE = 500, AFTER = 1100;
 export function createFlow(panel, textEl) {
   let book = null, range = [-1, -1], active = null, base = { x: 0, y: 0 }, pan = { x: 0, y: 0 };
+  // calm = "line by line": the text block stays centred left/right and only slides up when a new line starts
+  // (much less movement, kinder to motion sickness; your eye moves along the line instead).
+  let calm = false, lastY = null;
   const apply = animate => {
     textEl.classList.toggle('flow-animate', !!animate);
     textEl.style.transform = `translate3d(${base.x + pan.x}px, ${base.y + pan.y}px, 0)`;
@@ -67,11 +70,16 @@ export function createFlow(panel, textEl) {
     if (!active || panel.offsetParent === null) return;
     const anchor = active.querySelector('.orp-anchor') || active;
     const a = anchor.getBoundingClientRect(), t = textEl.getBoundingClientRect(); // both include the current transform
-    base = { x: panel.clientWidth * FOCUS.x - ((a.left + a.right) / 2 - t.left), y: panel.clientHeight * FOCUS.y - ((a.top + a.bottom) / 2 - t.top) };
-    apply(animate);
+    const y = panel.clientHeight * FOCUS.y - ((a.top + a.bottom) / 2 - t.top);
+    const x = calm ? (panel.clientWidth - textEl.offsetWidth) / 2 : panel.clientWidth * FOCUS.x - ((a.left + a.right) / 2 - t.left);
+    const newLine = lastY !== null && Math.abs(y - lastY) > 1;
+    lastY = y; base = { x, y };
+    if (calm) textEl.style.setProperty('--flow-ms', newLine ? '260ms' : '0ms');
+    apply(calm ? newLine : animate);
   }
   return {
-    setBook(b) { book = b; range = [-1, -1]; active = null; textEl.innerHTML = ''; },
+    setBook(b) { book = b; range = [-1, -1]; active = null; lastY = null; textEl.innerHTML = ''; },
+    setCalm(on) { calm = !!on; panel.classList.toggle('calm', calm); lastY = null; position(false); },
     show(index, animate = false) {
       if (!book) return;
       draw(index);
@@ -93,6 +101,18 @@ export function createFlow(panel, textEl) {
     recenter(animate = true) { pan = { x: 0, y: 0 }; apply(animate); },
     get panned() { return Math.abs(pan.x) + Math.abs(pan.y) > 4; },
   };
+}
+
+/** Faint paragraph shown above the word while paused, so you know where you are. */
+export function renderContextParagraph(el, book, index, span = 45) {
+  const para = book.paras[findByStart(book.paras, index)];
+  if (!para) { el.innerHTML = ''; return; }
+  const from = Math.max(para.start, index - span), to = Math.min(para.end, index + span + 1);
+  let html = from > para.start ? '… ' : '';
+  for (let i = from; i < to; i++) html += i === index ? `<mark>${escapeHtml(book.words[i])}</mark> ` : `${escapeHtml(book.words[i])} `;
+  if (to < para.end) html += '…';
+  el.innerHTML = html;
+  el.classList.toggle('heading', para.kind === 'h');
 }
 
 /* ---------- Pages: the current chapter as normal text ---------- */

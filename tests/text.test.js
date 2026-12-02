@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { normalizeText, tokenize, anchorIndex } from '../src/text.js';
-import { wordDelay } from '../src/timing.js';
+import { wordDelay, easePlan, easeAt } from '../src/timing.js';
 import { buildBook, findByStart, stepSentence } from '../src/book.js';
 
 test('ligatures, soft hyphens and odd spaces are cleaned', () => {
@@ -19,11 +19,24 @@ test('anchor letter skips punctuation', () => {
 test('timing: long words, punctuation and paragraph ends take longer', () => {
   const base = wordDelay('word', 300);
   assert.equal(base, 200);
-  assert.ok(wordDelay('extraordinarily', 300) > base);
-  assert.ok(wordDelay('end.', 300) > wordDelay('end,', 300));
-  assert.ok(wordDelay('end,', 300) > base);
-  assert.ok(wordDelay('word', 300, { paragraphEnd: true }) > base);
-  assert.ok(wordDelay('Title', 300, { heading: true }) > wordDelay('Title', 300, { paragraphEnd: true }));
+  assert.ok(wordDelay('extraordinarily', 300) >= base * 1.8, 'a 15-letter word stays about twice as long');
+  assert.ok(wordDelay('Pneumonoultramicroscopicsilicovolcanoconiosis', 300) <= base * 2.2, 'but capped');
+  assert.ok(wordDelay('end.', 300) > base * 2.4, 'sentence end: clear pause');
+  assert.ok(wordDelay('end.', 300) > wordDelay('end;', 300));
+  assert.ok(wordDelay('end;', 300) > wordDelay('end,', 300));
+  assert.ok(wordDelay('end,', 300) > base * 1.6);
+  assert.ok(wordDelay('word', 300, { paragraphEnd: true }) > wordDelay('end.', 300), 'paragraph end pauses more than a sentence end');
+  assert.ok(wordDelay('Title', 300, { heading: true }) > base * 3);
+  assert.ok(wordDelay('end.', 300, { pauses: 2 }) > wordDelay('end.', 300) && wordDelay('end.', 300, { pauses: 0.5 }) < wordDelay('end.', 300), 'pause strength setting');
+  assert.equal(wordDelay('word', 300, { pauses: 2 }), base, 'pause strength does not slow ordinary words');
+  assert.equal(wordDelay('word', 300, { ease: 2 }), base * 2);
+  // easing back in after a break
+  const long = easePlan(Infinity), short = easePlan(3000);
+  assert.ok(long.words > easePlan(60_000).words && easePlan(60_000).words > short.words, 'longer break → longer ramp');
+  assert.ok(Math.abs(easeAt(long, 0) - 1 / 0.55) < 1e-9, 'starts at 55% speed after a long break');
+  let prev = Infinity;
+  for (let n = 0; n <= long.words; n++) { const e = easeAt(long, n); assert.ok(e <= prev, 'speed only increases'); prev = e; }
+  assert.equal(easeAt(long, long.words), 1, 'then full speed');
 });
 
 test('book keeps chapters and paragraphs', () => {
