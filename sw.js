@@ -1,6 +1,6 @@
 // Offline support: the whole app is stored on the device the first time you open it.
 // Bump VERSION whenever any file changes, so devices pick up the update.
-const VERSION = 'stillword-3.1.1';
+const VERSION = 'stillword-3.1.2';
 const FILES = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
@@ -13,7 +13,8 @@ const FILES = [
 ];
 
 self.addEventListener('install', event => {
-  event.waitUntil(caches.open(VERSION).then(cache => cache.addAll(FILES)));
+  // cache: 'reload' skips the browser's own short-term cache, so an update never stores stale copies of files.
+  event.waitUntil(caches.open(VERSION).then(cache => cache.addAll(FILES.map(f => new Request(f, { cache: 'reload' })))));
 });
 self.addEventListener('activate', event => {
   event.waitUntil(caches.keys().then(keys => Promise.all(keys.filter(k => k.startsWith('stillword-') && k !== VERSION).map(k => caches.delete(k)))).then(() => self.clients.claim()));
