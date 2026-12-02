@@ -56,7 +56,9 @@ different places, Stillword asks which to keep. Nothing is ever deleted from Dri
 The Google sign-in lasts about an hour; tap **Sync now** again after that.
 
 Google Cloud project `stillword-86d06`, public Web client ID in `src/sync/auth.js`.
-Authorized JavaScript origins must include every address the app is opened from
-(`http://localhost:4173` and the published address).
+Authorized JavaScript origins (set 2 Dec 2026): `https://stupidgiant.github.io` and `http://localhost:4173`.
+Any new address the app is opened from must be added there, or sign-in fails.
+
+Published at **https://stupidgiant.github.io/fast-reader-2000/** (GitHub Pages, branch `main`, root).
 
 Third-party code: PDF.js (Apache-2.0), fflate (MIT), Zen Kaku Gothic New font (SIL OFL) — licences in `vendor/` (PDF.js keeps its licence in the file header).
