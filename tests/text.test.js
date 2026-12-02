@@ -44,7 +44,8 @@ test('book keeps chapters and paragraphs', () => {
   assert.equal(stepSentence(book, 0, 1), 2, 'headings end at the paragraph boundary');
 });
 
-import { cleanWord, parseDefinitions } from '../src/dictionary.js';
+import { cleanWord, parseDefinitions, htmlToText } from '../src/dictionary.js';
+import { DOMParser as LinkedomParser } from 'linkedom';
 test('dictionary: words are cleaned and definitions parsed, English and Spanish first', () => {
   assert.equal(cleanWord('“Extraordinary,”'), 'Extraordinary');
   assert.equal(cleanWord("don't."), "don't");
@@ -70,4 +71,9 @@ test('dictionary: real-world shapes (Translingual first, many languages, empty d
   assert.deepEqual(parseDefinitions(ran, strip).map(g => g.language), ['English', 'Translingual', 'German']);
   const many = Object.fromEntries(['en', 'af', 'ca', 'es', 'fr', 'de'].map(c => [c, [{ language: c, partOfSpeech: 'Proper noun', definitions: [{ definition: '' }, { definition: `city (${c})` }] }]]));
   assert.deepEqual(parseDefinitions(many, strip).map(g => g.language), ['en', 'es', 'af'], 'English, Spanish, then at most one more language');
+});
+
+test('dictionary: hidden style blocks and citation marks are removed', () => {
+  const html = 'Beyond <a href="/wiki/x">expression</a> in words; unspeakable.<style>.mw-parser-output .defdate{font-size:smaller}</style><sup class="reference">[1]</sup>';
+  assert.equal(htmlToText(html, LinkedomParser), 'Beyond expression in words; unspeakable.');
 });

@@ -37,9 +37,11 @@ export function parseDefinitions(json, toText, { maxGroups = 5, maxDefs = 3, max
 }
 const rank = code => { const i = LANG_ORDER.indexOf(code); return i < 0 ? LANG_ORDER.length : i; };
 
-const htmlToText = html => {
-  const doc = new DOMParser().parseFromString(`<body>${html}</body>`, 'text/html');
-  return (doc.body.textContent || '').replace(/\s+/g, ' ');
+export const htmlToText = (html, Parser = globalThis.DOMParser) => {
+  const doc = new Parser().parseFromString(`<html><body>${html}</body></html>`, 'text/html');
+  // Wiktionary sometimes embeds <style> blocks and citation markers inside definitions.
+  doc.querySelectorAll('style, script, link, sup.reference, .mw-ref').forEach(el => el.remove());
+  return (doc.body.textContent || '').replace(/\s+/g, ' ').trim();
 };
 
 /* ---------- device storage ---------- */
