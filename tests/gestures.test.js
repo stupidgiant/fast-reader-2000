@@ -8,7 +8,7 @@ function setup(mode = 'single') {
   const host = {
     isPlaying: () => playing, play: () => (playing = true), stop: () => { playing = false; },
     getWpm: () => wpm, setWpm: v => { wpm = v; }, mode: () => mode,
-    pan: (dx, dy) => log.push(['pan', dx, dy]), sentence: d => log.push(['sentence', d]), feedback: e => log.push([e.type]),
+    pan: (dx, dy) => log.push(['pan', dx, dy]), sentence: d => log.push(['sentence', d]), define: () => log.push(['define']), feedback: e => log.push([e.type]),
     setTimer: (fn, ms) => { const h = { fn, at: t + ms }; timers.push(h); return h; }, clearTimer: h => { timers = timers.filter(x => x !== h); }, now: () => t,
   };
   const advance = ms => { t += ms; for (const h of timers.filter(h => h.at <= t)) { timers = timers.filter(x => x !== h); h.fn(); } };
@@ -68,4 +68,13 @@ test('quick sideways swipe jumps sentences in One word; drags pan in Flow', () =
 test('Pages view ignores gestures (normal scrolling)', () => {
   const s = setup('pages');
   assert.equal(s.gestures.down(0, 0, 1), false);
+});
+
+test('flick down in One word opens the dictionary; slow drags do nothing', () => {
+  let s = setup('single');
+  s.gestures.down(100, 100, 1); s.advance(60); s.gestures.move(100, 140, 1); s.gestures.up(102, 180, 1);
+  assert.deepEqual(s.log.at(-1), ['define']);
+  s = setup('single');
+  s.gestures.down(100, 100, 1); s.gestures.move(100, 140, 1); s.advance(900); s.gestures.up(100, 180, 1);
+  assert.ok(!s.log.some(e => e[0] === 'define'), 'too slow: not a flick');
 });

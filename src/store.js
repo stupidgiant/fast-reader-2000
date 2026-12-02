@@ -3,8 +3,9 @@
 //   books    — the processed text (words, paragraphs, chapters)
 //   files    — the original PDF/EPUB, kept so it can be synced to your other device
 //   progress — where you are in each book
+//   sessions — reading sessions, for the stats
 
-const DB_NAME = 'stillword', VERSION = 1;
+const DB_NAME = 'stillword', VERSION = 2;
 let dbPromise;
 
 function open() {
@@ -12,7 +13,7 @@ function open() {
     const req = indexedDB.open(DB_NAME, VERSION);
     req.onupgradeneeded = () => {
       const db = req.result;
-      for (const name of ['meta', 'books', 'files', 'progress']) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' });
+      for (const name of ['meta', 'books', 'files', 'progress', 'sessions']) if (!db.objectStoreNames.contains(name)) db.createObjectStore(name, { keyPath: 'id' });
     };
     req.onsuccess = () => resolve(req.result);
     req.onerror = () => reject(req.error);
@@ -51,6 +52,8 @@ export const listMeta = () => run('meta', 'readonly', s => req(s.meta.getAll()))
 export const getProgress = id => run('progress', 'readonly', s => req(s.progress.get(id)));
 export const listProgress = () => run('progress', 'readonly', s => req(s.progress.getAll()));
 export const putProgress = record => run('progress', 'readwrite', s => { s.progress.put(record); });
+export const putSession = session => run('sessions', 'readwrite', s => { s.sessions.put(session); });
+export const listSessions = async bookId => (await run('sessions', 'readonly', s => req(s.sessions.getAll()))).filter(x => !bookId || x.bookId === bookId);
 /** Removes a book from THIS device only. Its Drive copy (if any) is never deleted. */
 export const removeBook = id => run(['meta', 'books', 'files', 'progress'], 'readwrite', s => { for (const name of ['meta', 'books', 'files', 'progress']) s[name].delete(id); });
 

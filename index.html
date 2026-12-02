@@ -64,7 +64,7 @@
       </div>
       <nav class="menu-tabs" role="tablist">
         <button data-page="read" class="active" type="button" role="tab">Read</button>
-        <button data-page="contents" type="button" role="tab">Contents</button>
+        <button data-page="book" type="button" role="tab">Book</button>
         <button data-page="library" type="button" role="tab">Library</button>
         <button data-page="sync" type="button" role="tab">Sync</button>
       </nav>
@@ -85,6 +85,7 @@
           <button class="nier-button" data-mode="pages" type="button"><span class="sq"></span>Pages</button>
         </div>
         <button class="nier-button" id="nightToggle" type="button" aria-pressed="false"><span class="sq"></span>Night mode</button>
+        <button class="nier-button" id="neighborsToggle" type="button" aria-pressed="true"><span class="sq"></span>Show words before and after (One word)</button>
         <button class="nier-button flow-only" id="glideToggle" type="button" aria-pressed="false"><span class="sq"></span>Glide between words (Flow)</button>
         <h3 class="menu-section">Controls</h3>
         <ul class="help-list">
@@ -94,14 +95,20 @@
           <li><b>Tap</b> to stop</li>
           <li>Quick flick ◀ ▶ (One word): next / previous sentence</li>
           <li>Flow: drag to look around, tap a word to jump there</li>
-          <li class="desktop-only"><kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> word · <kbd>J</kbd><kbd>K</kbd> sentence · <kbd>M</kbd> menu</li>
+          <li><b>Dictionary:</b> flick <b>down</b> (One word) · double-tap a word (Flow) · long-press a word (Pages)</li>
+          <li class="desktop-only"><kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> word · <kbd>J</kbd><kbd>K</kbd> sentence · <kbd>D</kbd> dictionary · <kbd>M</kbd> menu</li>
         </ul>
         <p class="menu-note version" id="versionNote"></p>
       </section>
 
-      <section class="menu-page" data-page="contents">
-        <h3 class="menu-section" id="contentsHeading">Contents</h3>
-        <div class="choice-list" id="contentsList"><p class="menu-note">Open a book first.</p></div>
+      <section class="menu-page" data-page="book">
+        <p class="book-heading" id="contentsHeading">No book open</p>
+        <h3 class="menu-section">Stats</h3>
+        <div id="statsBox"><p class="menu-note">Open a book first.</p></div>
+        <h3 class="menu-section">Contents</h3>
+        <div class="choice-list" id="contentsList"></div>
+        <h3 class="menu-section">Words you looked up</h3>
+        <div class="choice-list" id="wordsList"><p class="menu-note">None yet. Flick down on a word to look it up.</p></div>
       </section>
 
       <section class="menu-page" data-page="library">
@@ -130,6 +137,18 @@
         <h2 id="dialogTitle"></h2>
         <p id="dialogText"></p>
         <div class="dialog-actions" id="dialogActions"></div>
+      </div>
+    </div>
+    <div class="sheet-backdrop" id="defineSheet" hidden>
+      <div class="sheet" role="dialog" aria-modal="true" aria-labelledby="defineWord">
+        <p class="sys-label">■ DICTIONARY</p>
+        <h2 id="defineWord"></h2>
+        <p class="define-context" id="defineContext"></p>
+        <div class="define-body" id="defineBody"></div>
+        <div class="sheet-actions">
+          <a class="nier-button" id="defineLink" target="_blank" rel="noopener"><span class="sq"></span>Open in Wiktionary</a>
+          <button class="nier-button" id="defineClose" type="button"><span class="sq"></span>Back to reading</button>
+        </div>
       </div>
     </div>
     <div class="toast" id="toast" role="status"></div>

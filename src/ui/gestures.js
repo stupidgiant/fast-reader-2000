@@ -3,7 +3,7 @@
 //   idle ──press──▶ pressing ──held 180 ms──▶ holding (reading) ──release──▶ idle (paused)
 //                      │                         │  slide ◀ ▶ : speed
 //                      │                         └─ swipe ▲   : locked ──release──▶ reading on its own
-//                      └─ moved early ─▶ swipe (One word: sentence jump) / pan (Flow: look around)
+//                      └─ moved early ─▶ swipe (One word: ◀ ▶ sentence, ▼ dictionary) / pan (Flow: look around)
 //   reading on its own (locked or keyboard) ──tap──▶ stopped
 
 export const DEFAULTS = { holdMs: 180, slop: 10, lockDy: -70, pxPerStep: 26, wpmStep: 25, minWpm: 100, maxWpm: 900, swipeMs: 450, swipeMinPx: 50 };
@@ -18,6 +18,7 @@ export const DEFAULTS = { holdMs: 180, slop: 10, lockDy: -70, pxPerStep: 26, wpm
  * @param {()=>'single'|'flow'|'pages'} host.mode
  * @param {(dx:number, dy:number)=>void} host.pan
  * @param {(direction:1|-1)=>void} host.sentence
+ * @param {()=>void} [host.define]   flick down in One word: look up the current word
  * @param {(event:{type:string, locked?:boolean, wpm?:number, direction?:number})=>void} host.feedback  HUD, hints, vibration
  * @param {(fn:Function, ms:number)=>any} [host.setTimer]
  * @param {(handle:any)=>void} [host.clearTimer]
@@ -84,7 +85,10 @@ export function createGestures(host, options = {}) {
         case 'pan':
           return { suppressClick: true };
         case 'swipe':
-          if (!cancelled && now() - cur.t0 < o.swipeMs && Math.abs(dx) > o.swipeMinPx && Math.abs(dx) > Math.abs(dy) * 1.5) host.sentence(dx < 0 ? 1 : -1);
+          if (!cancelled && now() - cur.t0 < o.swipeMs) {
+            if (Math.abs(dx) > o.swipeMinPx && Math.abs(dx) > Math.abs(dy) * 1.5) host.sentence(dx < 0 ? 1 : -1);
+            else if (dy > o.swipeMinPx && dy > Math.abs(dx) * 1.5) host.define?.(); // flick down: look the word up
+          }
           return { suppressClick: true };
         default: // a short tap while paused
           if (!cancelled) host.feedback({ type: 'tap' });

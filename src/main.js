@@ -1,15 +1,17 @@
 // Stillword — wiring: reading, gestures, menu, library, sync.
 import * as store from './store.js';
 import { importBook, formatOf, bookId } from './import/index.js';
-import { findByStart, stepSentence } from './book.js';
+import { findByStart, stepSentence, sentenceStart } from './book.js';
 import { wordDelay } from './timing.js';
 import { createGestures } from './ui/gestures.js';
-import { renderSingle, createFlow, createPages, escapeHtml } from './ui/views.js';
+import { renderSingle, fitSingle, createFlow, createPages, escapeHtml } from './ui/views.js';
 import { createDrive } from './sync/drive.js';
 import { syncAll } from './sync/sync.js';
 import * as auth from './sync/auth.js';
+import * as dict from './dictionary.js';
+import { addBurst, computeStats, formatDuration } from './stats.js';
 
-export const VERSION = '3.0.0';
+export const VERSION = '3.1.0';
 if (globalThis.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
 /* ---------- small helpers ---------- */
@@ -44,6 +46,7 @@ const state = {
   mode: ['single', 'flow', 'pages'].includes(prefs.get('mode')) ? prefs.get('mode') : 'single',
   lastReadingMode: 'single', night: prefs.get('night') === 'true', glide: prefs.get('glide') === 'true',
   progress: null, saveTimer: 0, suppressClick: false,
+  neighbors: prefs.get('neighbors', 'true') === 'true', burst: null, session: null,
 };
 if (state.mode !== 'pages') state.lastReadingMode = state.mode;
 function clampWpm(v) { return Number.isFinite(v) ? Math.max(100, Math.min(900, Math.round(v / 25) * 25)) : 300; }
@@ -58,7 +61,12 @@ function render({ scrollPages = false, animate = false } = {}) {
   const i = state.index, word = book.words[i];
   const para = book.paras[findByStart(book.paras, i)];
   const c = findByStart(book.chapters, i), chapter = book.chapters[c];
-  if (state.mode === 'single') { renderSingle($('singleWord'), word); $('singleWord').classList.toggle('heading', para?.kind === 'h'); }
+  if (state.mode === 'single') {
+    const prev = state.neighbors && para && i > para.start ? book.words[i - 1] : '';
+    const next = state.neighbors && para && i < para.end - 1 ? book.words[i + 1] : '';
+    $('singleWord').classList.toggle('heading', para?.kind === 'h');
+    renderSingle($('singleWord'), word, prev, next);
+  }
   else if (state.mode === 'flow') flow.show(i, animate);
   else pages.show(i, { scroll: scrollPages });
   $('timeline').value = i;
@@ -97,7 +105,7 @@ function delayFor(i) {
   return wordDelay(book.words[i], state.wpm, { paragraphEnd: lastOfPara && para.kind === 'p', heading: lastOfPara && para.kind === 'h' });
 }
 function tick() {
-  if (state.index >= state.book.words.length - 1) { stop(); toast('End of the book.', 'success'); return; }
+  if (state.index >= state.book.words.length - 1) { stop(); finishBook(); return; }
   state.index++;
   render({ animate: state.glide });
   state.timer = setTimeout(tick, delayFor(state.index));
@@ -105,16 +113,26 @@ function tick() {
 function play() {
   if (!state.book || state.playing || state.mode === 'pages') return false;
   state.playing = true; flow.recenter(false); $('recenter').hidden = true;
+  state.burst = { bookId: state.book.id, start: Date.now(), startIndex: state.index };
   $('playIcon').textContent = '❚❚'; $('playText').textContent = 'Pause';
   state.timer = setTimeout(tick, delayFor(state.index));
   keepAwake(true);
   return true;
 }
 function stop() {
-  if (state.playing) saveNow();
+  if (state.playing) { saveNow(); endBurst(); }
   state.playing = false; clearTimeout(state.timer); gestures.reset();
+  clearTimeout(hudTimer); $('speedHud').classList.remove('show');
   $('playIcon').textContent = '▶'; $('playText').textContent = 'Play';
   keepAwake(false);
+}
+function endBurst() {
+  const b = state.burst; state.burst = null;
+  if (!b || !state.book || b.bookId !== state.book.id) return;
+  const words = state.index - b.startIndex, end = Date.now();
+  if (words <= 0) return;
+  state.session = addBurst(state.session, { bookId: b.bookId, start: b.start, end, words, activeMs: end - b.start, wpmSetting: state.wpm });
+  store.putSession(state.session).catch(() => {});
 }
 function jump(i, opts) { if (!state.book) return; state.index = Math.max(0, Math.min(state.book.words.length - 1, i)); render(opts); }
 function setWpm(v) {
@@ -153,6 +171,7 @@ const gestures = createGestures({
   isPlaying: () => state.playing, play, stop, getWpm: () => state.wpm, setWpm, mode: () => state.mode,
   pan: (dx, dy) => { stop(); $('recenter').hidden = !flow.pan(dx, dy); },
   sentence: d => { if (state.book) jump(stepSentence(state.book, state.index, d)); },
+  define: () => define(state.index),
   feedback: e => {
     if (e.type === 'hold') { vibrate(8); hud('HOLD · ▲ LOCK'); prefs.set('hintSeen', 'true'); $('gestureHint').classList.remove('show'); }
     else if (e.type === 'adjust') hud(e.locked ? 'LOCKED' : 'HOLD · ▲ LOCK', e.direction);
@@ -177,8 +196,13 @@ stage.addEventListener('pointercancel', e => gestures.up(e.clientX, e.clientY, e
 stage.addEventListener('click', e => {
   if (state.suppressClick || state.mode !== 'flow') return;
   const el = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('#flowText [data-i]');
-  if (el) { stop(); jump(+el.dataset.i); }
+  if (!el) return;
+  const i = +el.dataset.i, now = Date.now();
+  if (lastFlowTap.i === i && now - lastFlowTap.t < 450) { lastFlowTap = {}; define(i); return; } // double-tap: dictionary
+  lastFlowTap = { i, t: now };
+  stop(); jump(i);
 });
+let lastFlowTap = {};
 $('flowView').addEventListener('wheel', e => { e.preventDefault(); stop(); $('recenter').hidden = !flow.pan(-e.deltaX, -e.deltaY * (e.deltaMode === 1 ? 40 : 1)); }, { passive: false });
 $('recenter').onclick = () => { flow.recenter(); $('recenter').hidden = true; };
 $('pagesText').addEventListener('click', e => {
@@ -187,7 +211,9 @@ $('pagesText').addEventListener('click', e => {
   const w = e.target.closest('[data-i]');
   if (w) { state.index = +w.dataset.i; setMode(state.lastReadingMode); }
 });
+$('pagesText').addEventListener('contextmenu', e => { const w = e.target.closest('[data-i]'); if (w) { e.preventDefault(); define(+w.dataset.i); } });
 new ResizeObserver(() => flow.reposition()).observe($('flowView'));
+new ResizeObserver(() => { if (state.mode === 'single' && state.book) fitSingle($('singleWord')); }).observe($('singleView'));
 document.fonts?.ready?.then(() => flow.reposition());
 
 /* ---------- opening books ---------- */
@@ -201,7 +227,7 @@ async function openBook(id, message = '') {
   $('bookTitle').textContent = book.title; document.title = `${book.title} — Stillword`;
   $('timeline').max = book.words.length - 1;
   document.body.classList.add('has-book'); prefs.set('lastBook', id);
-  closeMenu(); setMode(state.mode); renderContents();
+  state.session = null; closeMenu(); setMode(state.mode); renderBookPage();
   const parts = [message || book.title, state.index ? `resumed at ${Math.floor(state.index / Math.max(1, book.words.length - 1) * 100)}%` : ''].filter(Boolean);
   toast(parts.join(' · '), 'success', 3600);
   if (prefs.get('hintSeen') !== 'true') setTimeout(showHint, 3800);
@@ -239,11 +265,11 @@ function showPage(page) {
   document.querySelectorAll('.menu-tabs [data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
   document.querySelectorAll('.menu-page').forEach(p => p.classList.toggle('active', p.dataset.page === page));
   if (page === 'library') renderLibrary();
-  if (page === 'contents') renderContents();
+  if (page === 'book') renderBookPage();
 }
 $('menuButton').onclick = () => (document.body.classList.contains('menu-open') ? closeMenu() : openMenu());
 $('menuClose').onclick = $('menuBackdrop').onclick = closeMenu;
-$('hudTitle').onclick = () => { if (state.book) openMenu('contents'); };
+$('hudTitle').onclick = () => { if (state.book) openMenu('book'); };
 document.querySelectorAll('.menu-tabs [data-page]').forEach(b => { b.onclick = () => showPage(b.dataset.page); });
 $('modeChoices').onclick = e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); };
 $('playButton').onclick = () => (state.playing ? stop() : play());
@@ -255,11 +281,12 @@ function setNight(on) { state.night = on; prefs.set('night', on); document.body.
 function setGlide(on) { state.glide = on; prefs.set('glide', on); $('glideToggle').classList.toggle('active', on); }
 $('nightToggle').onclick = () => setNight(!state.night);
 $('glideToggle').onclick = () => setGlide(!state.glide);
+function setNeighbors(on) { state.neighbors = on; prefs.set('neighbors', on); $('neighborsToggle').classList.toggle('active', on); $('neighborsToggle').setAttribute('aria-pressed', String(on)); render(); }
+$('neighborsToggle').onclick = () => setNeighbors(!state.neighbors);
 
 function renderContents() {
   const list = $('contentsList'), book = state.book;
   if (!book) return;
-  $('contentsHeading').textContent = book.title;
   const current = findByStart(book.chapters, state.index);
   list.replaceChildren(...book.chapters.map((ch, c) => {
     const b = document.createElement('button'); b.type = 'button'; b.className = `nier-button row-button${c === current ? ' active' : ''}`;
@@ -269,6 +296,115 @@ function renderContents() {
     return b;
   }));
 }
+const fmtDate = t => new Date(t).toLocaleDateString([], { day: 'numeric', month: 'short', year: 'numeric' });
+const fmtDay = key => { const [y, m, d] = key.split('-').map(Number); return new Date(y, m - 1, d).toLocaleDateString([], { day: 'numeric', month: 'short' }); };
+async function bookStats() {
+  const book = state.book;
+  endBurst(); if (state.playing) state.burst = { bookId: book.id, start: Date.now(), startIndex: state.index };
+  const sessions = await store.listSessions(book.id).catch(() => []);
+  const lookups = dict.listWords().filter(w => w.bookId === book.id).length;
+  return computeStats(sessions, { totalWords: book.words.length, index: state.index, addedAt: book.addedAt, lookups, finishedAt: state.progress?.finishedAt });
+}
+function statsHtml(st) {
+  const cell = (k, v, sub = '') => `<div class="stat"><span class="k">${k}</span><span class="v">${v}</span>${sub ? `<span class="s">${sub}</span>` : ''}</div>`;
+  const parts = [];
+  if (st.trend) parts.push(`<p class="trend ${st.trend.change >= 0 ? 'up' : ''}">${st.trend.change >= 0 ? '▲' : '▼'} ${Math.abs(st.trend.change)}% ${st.trend.change >= 0 ? 'faster' : 'slower'} than your first sessions (${st.trend.first} → ${st.trend.last} wpm)</p>`);
+  parts.push('<div class="stat-grid">',
+    cell('Progress', `${Math.floor(st.progress * 100)}%`, st.finishedAt ? `finished ${fmtDate(st.finishedAt)}` : st.minutesLeft ? `about ${formatDuration(st.minutesLeft * 60000)} left at your pace` : ''),
+    cell('Started', st.started ? fmtDate(st.started) : '—', st.lastRead ? `last read ${fmtDate(st.lastRead)}` : ''),
+    cell('Time reading', st.activeMs ? formatDuration(st.activeMs) : '—', `${st.sessions} session${st.sessions === 1 ? '' : 's'} · ${st.daysRead} day${st.daysRead === 1 ? '' : 's'}`),
+    cell('Real speed', st.avgWpm ? `${st.avgWpm} wpm` : '—', 'words ÷ time on screen'),
+    cell('Best day', st.bestDay ? `${st.bestDay.words.toLocaleString()} words` : '—', st.bestDay ? fmtDay(st.bestDay.day) : ''),
+    cell('Biggest session', st.bestSession ? `${st.bestSession.words.toLocaleString()} words` : '—', st.bestSession ? fmtDate(st.bestSession.start) : ''),
+    cell('Longest session', st.longestSession ? formatDuration(st.longestSession.activeMs) : '—', st.longestSession ? fmtDate(st.longestSession.start) : ''),
+    cell('Words looked up', String(st.lookups), st.words ? `1 every ${Math.round(st.words / Math.max(1, st.lookups)).toLocaleString()} words` : ''),
+    '</div>');
+  const series = st.speedSeries.slice(-30);
+  if (series.length >= 2) {
+    const max = Math.max(...series.map(p => p.wpm)), w = 300, h = 70, bw = w / series.length;
+    const bars = series.map((p, k) => `<rect class="${k === series.length - 1 ? 'last' : ''}" x="${(k * bw + 1).toFixed(1)}" y="${(h - (p.wpm / max) * (h - 4)).toFixed(1)}" width="${Math.max(1, bw - 2).toFixed(1)}" height="${((p.wpm / max) * (h - 4)).toFixed(1)}"><title>${p.wpm} wpm · ${fmtDate(p.start)}</title></rect>`).join('');
+    parts.push(`<svg class="speed-chart" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" role="img" aria-label="Real reading speed per session">${bars}</svg><div class="chart-label"><span>Speed per session</span><span>max ${max} wpm</span></div>`);
+  }
+  return parts.join('');
+}
+async function renderBookPage() {
+  const book = state.book;
+  if (!book) return;
+  $('contentsHeading').textContent = book.title;
+  renderContents();
+  $('statsBox').innerHTML = statsHtml(await bookStats());
+  renderWords();
+}
+function renderWords() {
+  const list = $('wordsList'), words = dict.listWords().filter(w => w.bookId === state.book?.id);
+  if (!words.length) { list.innerHTML = '<p class="menu-note">None yet. Flick down on a word to look it up.</p>'; return; }
+  list.replaceChildren(...words.map(w => {
+    const row = document.createElement('div'); row.className = 'word-item';
+    const b = document.createElement('button'); b.type = 'button'; b.className = 'nier-button row-button';
+    const known = dict.cached(w.word);
+    b.innerHTML = `<span class="sq"></span><span class="label">${escapeHtml(w.word)}</span><span class="side">${known?.status === 'ok' ? '' : known?.status === 'notfound' ? 'not found' : 'to look up'}</span>`;
+    b.onclick = () => showDefinition(w.word, w.context);
+    const x = document.createElement('button'); x.type = 'button'; x.className = 'nier-button remove'; x.textContent = '×'; x.setAttribute('aria-label', `Remove ${w.word}`);
+    x.onclick = () => { dict.removeWord(w.word); renderWords(); };
+    row.append(b, x); return row;
+  }));
+}
+
+/* ---------- dictionary ---------- */
+function sentenceAround(i) {
+  const book = state.book, s0 = sentenceStart(book, i);
+  let e = i; while (e < book.words.length - 1 && e - s0 < 40 && !/[.!?…]["'”’»)\]]*$/.test(book.words[e])) e++;
+  return book.words.slice(Math.max(s0, i - 25), e + 1).map((w, k, arr) => (Math.max(s0, i - 25) + k === i ? `\u0001${w}\u0002` : w)).join(' ');
+}
+function define(i) {
+  if (!state.book) return;
+  stop();
+  const word = dict.cleanWord(state.book.words[i]);
+  if (!word) { toast('Nothing to look up there.'); return; }
+  const context = sentenceAround(i);
+  dict.saveWord({ word, bookId: state.book.id, bookTitle: state.book.title, context, index: i });
+  showDefinition(word, context);
+}
+async function showDefinition(word, context = '') {
+  $('defineWord').textContent = word;
+  $('defineContext').innerHTML = escapeHtml(context).replace('\u0001', '<mark>').replace('\u0002', '</mark>');
+  $('defineLink').href = dict.wiktionaryUrl(word);
+  $('defineBody').innerHTML = '<p class="menu-note">Looking up…</p>';
+  $('defineSheet').hidden = false;
+  const r = await dict.lookup(word);
+  if ($('defineWord').textContent !== word) return; // another word was opened meanwhile
+  if (r.status === 'ok') {
+    $('defineLink').href = dict.wiktionaryUrl(word, r.title);
+    $('defineBody').innerHTML = r.entries.map(g => `<div class="define-group"><h4>${escapeHtml(g.language)} · ${escapeHtml(g.partOfSpeech)}</h4><ol>${g.definitions.map(d => `<li>${escapeHtml(d.text)}${d.example ? `<span class="ex">${escapeHtml(d.example)}</span>` : ''}</li>`).join('')}</ol></div>`).join('');
+  } else {
+    $('defineBody').innerHTML = `<p class="menu-note">${r.status === 'offline' ? 'You’re offline. The word is saved in Book → Words you looked up, and its meaning will be fetched next time you’re online.' : r.status === 'notfound' ? 'No entry found for this word. It’s saved in your word list; try Wiktionary for other spellings.' : 'The dictionary didn’t answer. The word is saved; try again later.'}</p>`;
+  }
+  if (document.querySelector('.menu-page.active')?.dataset.page === 'book') renderWords();
+}
+const closeDefine = () => { $('defineSheet').hidden = true; };
+$('defineClose').onclick = closeDefine;
+$('defineSheet').addEventListener('click', e => { if (e.target === $('defineSheet')) closeDefine(); });
+window.addEventListener('online', () => dict.fillMissing().catch(() => {}));
+
+/* ---------- finishing a book ---------- */
+async function finishBook() {
+  if (!state.book) return;
+  if (!state.progress?.finishedAt) {
+    state.progress = { ...(state.progress || {}), id: state.book.id, index: state.index, total: state.book.words.length, finishedAt: Date.now(), updatedAt: Date.now(), dirty: true };
+    await store.putProgress(state.progress).catch(() => {});
+  }
+  const st = await bookStats();
+  const lines = [
+    st.started && `Started ${fmtDate(st.started)} · finished ${fmtDate(st.finishedAt || Date.now())}`,
+    st.activeMs && `${formatDuration(st.activeMs)} of reading over ${st.daysRead} day${st.daysRead === 1 ? '' : 's'}`,
+    st.avgWpm && `Real speed ${st.avgWpm} wpm${st.trend ? ` (${st.trend.change >= 0 ? '+' : ''}${st.trend.change}% from your first sessions)` : ''}`,
+    st.bestDay && `Best day: ${st.bestDay.words.toLocaleString()} words on ${fmtDay(st.bestDay.day)}`,
+    `${st.lookups} word${st.lookups === 1 ? '' : 's'} looked up`,
+  ].filter(Boolean).join('\n');
+  const next = await ask(`Finished: ${state.book.title}`, lines, [{ label: 'See all stats', value: 'stats' }, { label: 'Close', value: 'close' }]);
+  if (next === 'stats') openMenu('book');
+}
+
 async function renderLibrary() {
   const list = $('libraryList');
   try {
@@ -363,7 +499,8 @@ window.addEventListener('online', () => { auth.prepareAuth(); if (autoSyncReady(
 /* ---------- keyboard & lifecycle ---------- */
 document.addEventListener('keydown', e => {
   if (!$('dialog').hidden) return;
-  if (e.key === 'Escape') { closeMenu(); return; }
+  if (e.key === 'Escape') { closeDefine(); closeMenu(); return; }
+  if (!$('defineSheet').hidden) return;
   if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && document.activeElement.type !== 'range') return;
   if (e.key.toLowerCase() === 'm') { document.body.classList.contains('menu-open') ? closeMenu() : openMenu(); return; }
   if (!state.book) return;
@@ -372,13 +509,15 @@ document.addEventListener('keydown', e => {
   else if (e.key === 'ArrowRight') { e.preventDefault(); jump(state.index + 1); }
   else if (e.key.toLowerCase() === 'j') jump(stepSentence(state.book, state.index, -1));
   else if (e.key.toLowerCase() === 'k') jump(stepSentence(state.book, state.index, 1));
+  else if (e.key.toLowerCase() === 'd') define(state.index);
 });
 document.addEventListener('visibilitychange', () => { if (document.hidden) { stop(); saveNow(); } else if (state.playing) keepAwake(true); });
 window.addEventListener('pagehide', () => saveNow());
 
 /* ---------- start ---------- */
 document.body.classList.toggle('is-touch', matchMedia('(pointer: coarse)').matches);
-setNight(state.night); setGlide(state.glide); setWpm(state.wpm); setMode(state.mode);
+setNight(state.night); setGlide(state.glide); setNeighbors(state.neighbors); setWpm(state.wpm); setMode(state.mode);
+if (navigator.onLine) dict.fillMissing().catch(() => {});
 $('versionNote').textContent = `Stillword ${VERSION}`;
 auth.prepareAuth();
 if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
@@ -391,4 +530,4 @@ if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.
 }
 const last = prefs.get('lastBook');
 if (last) store.getBook(last).then(b => b && openBook(last)).catch(() => {});
-window.stillword = { state, openBook, importFile, store, jump, setMode }; // handy for debugging
+window.stillword = { state, openBook, importFile, store, jump, setMode, define, finishBook, play, stop }; // handy for debugging

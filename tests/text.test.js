@@ -43,3 +43,31 @@ test('book keeps chapters and paragraphs', () => {
   assert.equal(stepSentence(book, 5, -1), 2, 'already at start: previous sentence');
   assert.equal(stepSentence(book, 0, 1), 2, 'headings end at the paragraph boundary');
 });
+
+import { cleanWord, parseDefinitions } from '../src/dictionary.js';
+test('dictionary: words are cleaned and definitions parsed, English and Spanish first', () => {
+  assert.equal(cleanWord('“Extraordinary,”'), 'Extraordinary');
+  assert.equal(cleanWord("don't."), "don't");
+  assert.equal(cleanWord('(well-known)'), 'well-known');
+  assert.equal(cleanWord('—'), '');
+  const json = {
+    fr: [{ partOfSpeech: 'Noun', language: 'French', definitions: [{ definition: 'fr def' }] }],
+    es: [{ partOfSpeech: 'Adjective', language: 'Spanish', definitions: [{ definition: '<span>raro</span>', examples: ['<i>es raro</i>'] }] }],
+    en: [{ partOfSpeech: 'Adjective', language: 'English', definitions: [{ definition: 'Beyond <a href="x">what</a> is ordinary.' }, { definition: '' }] }],
+  };
+  const strip = h => h.replace(/<[^>]+>/g, '');
+  const out = parseDefinitions(json, strip);
+  assert.deepEqual(out.map(g => g.language), ['English', 'Spanish', 'French']);
+  assert.equal(out[0].definitions.length, 1, 'empty definitions dropped');
+  assert.equal(out[0].definitions[0].text, 'Beyond what is ordinary.');
+  assert.equal(out[1].definitions[0].example, 'es raro');
+  assert.deepEqual(parseDefinitions(null, strip), []);
+});
+
+test('dictionary: real-world shapes (Translingual first, many languages, empty definitions)', () => {
+  const strip = h => h.replace(/<[^>]+>/g, '');
+  const ran = { en: [{ language: 'Translingual', partOfSpeech: 'Symbol', definitions: [{ definition: 'ISO code' }] }, { language: 'English', partOfSpeech: 'Verb', definitions: [{ definition: 'simple past of run' }] }], de: [{ language: 'German', partOfSpeech: 'Adverb', definitions: [{ definition: 'near' }] }] };
+  assert.deepEqual(parseDefinitions(ran, strip).map(g => g.language), ['English', 'Translingual', 'German']);
+  const many = Object.fromEntries(['en', 'af', 'ca', 'es', 'fr', 'de'].map(c => [c, [{ language: c, partOfSpeech: 'Proper noun', definitions: [{ definition: '' }, { definition: `city (${c})` }] }]]));
+  assert.deepEqual(parseDefinitions(many, strip).map(g => g.language), ['en', 'es', 'af'], 'English, Spanish, then at most one more language');
+});

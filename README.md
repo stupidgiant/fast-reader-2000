@@ -14,11 +14,21 @@ with optional Google Drive sync between devices.
 | While holding, swipe **up** | **Locks** — keeps reading after you let go |
 | **Tap** | Stops |
 | Quick flick ◀ ▶ (One word) | Next / previous sentence |
-| Flow: drag, tap a word | Look around / jump to that word |
-| Keyboard | Space play · ← → word · J K sentence · M menu |
+| Flick **down** (One word) | Dictionary for the current word |
+| Flow: drag · tap · double-tap a word | Look around · jump there · dictionary |
+| Pages: tap · long-press a word | Start reading there · dictionary |
+| Keyboard | Space play · ← → word · J K sentence · D dictionary · M menu |
 
-Views: **One word**, **Flow** (the paragraph moves so the red letter never moves), **Pages** (one chapter, tap a word to start there).
-Menu tabs: Read · Contents (chapters) · Library · Sync.
+Views: **One word** (previous and next word shown in grey; very long words shrink to fit, the red letter stays centred),
+**Flow** (the paragraph moves so the red letter never moves), **Pages** (one chapter, tap a word to start there).
+Menu tabs: Read · Book (stats, contents, words you looked up) · Library · Sync.
+
+**Dictionary** — Wiktionary (English, Spanish and more, free). Every word you look up is saved per book;
+looked-up meanings are kept on the device, and words looked up offline get their meaning next time you're online.
+
+**Stats** (Book tab, and a summary card when you finish): start date, time spent reading, sessions and days,
+real reading speed (words ÷ time on screen) and whether you're getting faster than your first sessions,
+best day, biggest and longest session, words looked up, and time left at your own pace.
 
 ## How it's built
 
@@ -33,6 +43,8 @@ src/import/pdf-clean.js     PDF clean-up: lines, headers/footers/page numbers, b
 src/import/pdf.js, epub.js  PDF (PDF.js + its table of contents) and EPUB (spine, nav/NCX titles) import
 src/store.js                everything saved on the device (IndexedDB)
 src/sync/                   Google Drive app folder: merge rules, sync pass, sign-in
+src/dictionary.js           Wiktionary look-ups, offline cache, your word list
+src/stats.js                reading sessions → stats
 src/ui/gestures.js          touch controls as a small state machine
 src/ui/views.js             One word / Flow / Pages drawing
 sw.js, manifest.webmanifest offline install
@@ -40,7 +52,7 @@ sw.js, manifest.webmanifest offline install
 
 ```
 npm install     # test tools only
-npm test        # 19 tests: text, PDF clean-up, EPUB, sync, gestures, offline list
+npm test        # 25 tests: text, PDF clean-up, EPUB, sync, gestures, dictionary, stats, offline list
 npm start       # http://localhost:4173
 ```
 
@@ -54,6 +66,7 @@ using the `drive.appdata` permission: Stillword can't see anything else in your 
 normal Google storage. The newest position wins; if both devices read since the last sync at clearly
 different places, Stillword asks which to keep. Nothing is ever deleted from Drive automatically.
 The Google sign-in lasts about an hour; tap **Sync now** again after that.
+Not synced yet: reading stats and the word list stay on each device.
 
 Google Cloud project `stillword-86d06`, public Web client ID in `src/sync/auth.js`.
 Authorized JavaScript origins (set 2 Dec 2026): `https://stupidgiant.github.io` and `http://localhost:4173`.
