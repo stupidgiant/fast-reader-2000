@@ -65,6 +65,7 @@ body.dragging .empty-state { outline:1px dashed var(--ink); outline-offset:24px;
 
 /* One word: [grey previous] word with red letter [grey next] */
 .view-single { place-items:center; position:relative; grid-template-columns:minmax(0, 1fr); }
+.view-single > .single-word, .view-single > .focus-tick { translate:0 var(--screen-shift, 0px); }
 .single-word { margin:0; font:500 var(--word-size)/1.15 var(--read-font); letter-spacing:calc(.01em + var(--read-spacing)); width:100%; padding:0 2vw; display:grid; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); white-space:nowrap; }
 .single-word { max-width:100%; min-width:0; position:relative; top:-.1em; } /* lowercase letters sit low in their line: lift so they look centred between the ticks */
 .single-word.heading { font-weight:700; letter-spacing:.06em; }

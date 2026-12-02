@@ -12,7 +12,7 @@ import { buildJournal, mergeWords, sessionsToStore } from './sync/journal.js';
 import * as dict from './dictionary.js';
 import { addBurst, computeStats, formatDuration } from './stats.js';
 
-export const VERSION = '3.3.1';
+export const VERSION = '3.3.2';
 if (globalThis.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
 /* ---------- small helpers ---------- */
@@ -52,7 +52,7 @@ const state = {
   pauses: Math.max(0.5, Math.min(2.5, Number(prefs.get('pauses', 1)) || 1)),
   flowStyle: prefs.get('flowStyle') === 'calm' ? 'calm' : 'fixed', ticks: prefs.get('ticks', 'true') === 'true',
   font: prefs.get('font', 'zen'), textSize: Number(prefs.get('textSize', 100)) || 100, spacing: Number(prefs.get('spacing', 0)) || 0,
-  align: prefs.get('align', 'center') === 'anchor' ? 'anchor' : 'center',
+  align: prefs.get('align2', 'anchor') === 'center' ? 'center' : 'anchor', // default: red letter fixed at the centre
   scrubbing: false, scrubTimer: 0, lastStop: 0, // 0 = app just opened → full ease-in
 };
 if (state.mode !== 'pages') state.lastReadingMode = state.mode;
@@ -240,7 +240,13 @@ $('pagesText').addEventListener('click', e => {
 });
 $('pagesText').addEventListener('contextmenu', e => { const w = e.target.closest('[data-i]'); if (w) { e.preventDefault(); define(+w.dataset.i); } });
 new ResizeObserver(() => flow.reposition()).observe($('flowView'));
-new ResizeObserver(() => { if (state.mode === 'single' && state.book) fitSingle($('singleWord')); }).observe($('singleView'));
+/* Centre the word on the whole SCREEN, not just the space between the top and bottom bars (they differ in height). */
+function centreOnScreen() {
+  const r = $('stage').getBoundingClientRect();
+  $('singleView').style.setProperty('--screen-shift', `${Math.round(innerHeight / 2 - (r.top + r.height / 2))}px`);
+}
+new ResizeObserver(() => { centreOnScreen(); if (state.mode === 'single' && state.book) fitSingle($('singleWord')); }).observe($('singleView'));
+addEventListener('resize', centreOnScreen);
 document.fonts?.ready?.then(() => flow.reposition());
 
 /* ---------- opening books ---------- */
@@ -324,7 +330,7 @@ function setParaOpacity(v) {
 }
 $('paraOpacity').oninput = e => setParaOpacity(+e.target.value);
 function setAlign(a) {
-  state.align = a; prefs.set('align', a);
+  state.align = a; prefs.set('align2', a);
   for (const b of $('alignChoices').children) b.classList.toggle('active', b.dataset.align === a);
   render();
 }
