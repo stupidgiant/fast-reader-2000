@@ -12,7 +12,7 @@ import { buildJournal, mergeWords, sessionsToStore } from './sync/journal.js';
 import * as dict from './dictionary.js';
 import { addBurst, computeStats, formatDuration } from './stats.js';
 
-export const VERSION = '3.2.0';
+export const VERSION = '3.2.1';
 if (globalThis.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
 /* ---------- small helpers ---------- */
@@ -47,7 +47,7 @@ const state = {
   mode: ['single', 'flow', 'pages'].includes(prefs.get('mode')) ? prefs.get('mode') : 'single',
   lastReadingMode: 'single', night: prefs.get('night') === 'true', glide: prefs.get('glide') === 'true',
   progress: null, saveTimer: 0, suppressClick: false,
-  neighbors: prefs.get('neighbors', 'true') === 'true', burst: null, session: null,
+  ctxOpacity: Math.max(0, Math.min(80, Number(prefs.get('ctxOpacity', 0)) || 0)), burst: null, session: null,
 };
 if (state.mode !== 'pages') state.lastReadingMode = state.mode;
 function clampWpm(v) { return Number.isFinite(v) ? Math.max(100, Math.min(900, Math.round(v / 25) * 25)) : 300; }
@@ -63,8 +63,9 @@ function render({ scrollPages = false, animate = false } = {}) {
   const para = book.paras[findByStart(book.paras, i)];
   const c = findByStart(book.chapters, i), chapter = book.chapters[c];
   if (state.mode === 'single') {
-    const prev = state.neighbors && para && i > para.start ? book.words[i - 1] : '';
-    const next = state.neighbors && para && i < para.end - 1 ? book.words[i + 1] : '';
+    const show = state.ctxOpacity > 0;
+    const prev = show && para && i > para.start ? book.words[i - 1] : '';
+    const next = show && para && i < para.end - 1 ? book.words[i + 1] : '';
     $('singleWord').classList.toggle('heading', para?.kind === 'h');
     renderSingle($('singleWord'), word, prev, next);
   }
@@ -282,8 +283,14 @@ function setNight(on) { state.night = on; prefs.set('night', on); document.body.
 function setGlide(on) { state.glide = on; prefs.set('glide', on); $('glideToggle').classList.toggle('active', on); }
 $('nightToggle').onclick = () => setNight(!state.night);
 $('glideToggle').onclick = () => setGlide(!state.glide);
-function setNeighbors(on) { state.neighbors = on; prefs.set('neighbors', on); $('neighborsToggle').classList.toggle('active', on); $('neighborsToggle').setAttribute('aria-pressed', String(on)); render(); }
-$('neighborsToggle').onclick = () => setNeighbors(!state.neighbors);
+/** 0 = plain one word; 5–80 = how visible the previous/next words are. */
+function setCtxOpacity(v) {
+  state.ctxOpacity = v; prefs.set('ctxOpacity', v);
+  $('ctxOpacity').value = v; $('ctxOpacityOutput').value = v ? `${v}%` : 'Off';
+  $('singleWord').style.setProperty('--ctx-opacity', String(v / 100));
+  render();
+}
+$('ctxOpacity').oninput = e => setCtxOpacity(+e.target.value);
 
 function renderContents() {
   const list = $('contentsList'), book = state.book;
@@ -545,7 +552,7 @@ window.addEventListener('pagehide', () => saveNow());
 
 /* ---------- start ---------- */
 document.body.classList.toggle('is-touch', matchMedia('(pointer: coarse)').matches);
-setNight(state.night); setGlide(state.glide); setNeighbors(state.neighbors); setWpm(state.wpm); setMode(state.mode);
+setNight(state.night); setGlide(state.glide); setCtxOpacity(state.ctxOpacity); setWpm(state.wpm); setMode(state.mode);
 if (navigator.onLine) dict.fillMissing().catch(() => {});
 $('versionNote').textContent = `Stillword ${VERSION}`;
 auth.prepareAuth();

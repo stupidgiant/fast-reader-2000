@@ -61,7 +61,7 @@ body.dragging .empty-state { outline:1px dashed var(--ink); outline-offset:24px;
 .single-word .side.left { justify-content:flex-end; -webkit-mask-image:linear-gradient(to right, transparent, #000 22%); mask-image:linear-gradient(to right, transparent, #000 22%); }
 .single-word .side.right { justify-content:flex-start; -webkit-mask-image:linear-gradient(to left, transparent, #000 22%); mask-image:linear-gradient(to left, transparent, #000 22%); }
 .single-word .side > span { flex:none; }
-.single-word .ctx { color:var(--ink-faint); font-weight:400; }
+.single-word .ctx { color:var(--ink); opacity:var(--ctx-opacity, .35); font-weight:400; }
 .single-word .side.left .ctx { margin-right:.45em; }
 .single-word .side.right .ctx { margin-left:.45em; }
 .anchor-left, .anchor-right { white-space:pre; }
@@ -142,7 +142,8 @@ body:not(.has-book) .hud-bottom { visibility:hidden; }
 .menu-row { display:flex; justify-content:space-between; align-items:center; gap:10px; font-size:13px; letter-spacing:.06em; }
 .menu-row.check { justify-content:flex-start; color:var(--ink-soft); }
 .menu-row output { font-variant-numeric:tabular-nums; font-weight:500; }
-#speed { width:100%; accent-color:var(--ink); }
+#speed, #ctxOpacity { width:100%; accent-color:var(--ink); }
+.menu-row .hint { font-size:11px; color:var(--ink-soft); }
 .nier-input { width:100%; padding:10px 12px; border:1px solid var(--line); background:transparent; font-size:14px; }
 
 /* NieR-style buttons */

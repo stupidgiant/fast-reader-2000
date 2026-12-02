@@ -19,7 +19,7 @@ with optional Google Drive sync between devices.
 | Pages: tap · long-press a word | Start reading there · dictionary |
 | Keyboard | Space play · ← → word · J K sentence · D dictionary · M menu |
 
-Views: **One word** (previous and next word shown in grey; very long words shrink to fit, the red letter stays centred),
+Views: **One word** (optionally the previous and next word, with adjustable visibility under Read → *Words before & after*; very long words shrink to fit, the red letter stays centred),
 **Flow** (the paragraph moves so the red letter never moves), **Pages** (one chapter, tap a word to start there).
 Menu tabs: Read · Book (stats, contents, words you looked up) · Library · Sync.
 
