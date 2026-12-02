@@ -19,7 +19,7 @@
   --menu-w:min(390px, 88vw);
   /* reading text settings (Menu → Read → Text) */
   --read-font:var(--font); --read-scale:1; --read-spacing:0em;
-  --word-size:calc(clamp(40px,7vw,86px) * var(--read-scale));
+  --word-size:calc(min(clamp(40px,7vw,86px), 17vh) * var(--read-scale)); /* also limited by height, for phones held sideways */
 }
 body.night {
   --paper:#000; --paper-deep:#0b0b0a; --panel:#0e0e0c; --ink:#f3f0e6; --ink-soft:#8f8b7e; --ink-faint:#4a4842;
@@ -250,3 +250,21 @@ a.nier-button { text-decoration:none; color:inherit; }
   .hud-chapter { display:none; }
   .speed-hud { gap:8px; padding:6px 10px; letter-spacing:.12em; }
 }
+
+/* Short screens (a phone held sideways): slimmer bars, and the speed panel + hints move to the top edge,
+   which is empty while you read, so nothing covers the word. */
+@media (max-height:520px) {
+  .hud-top { padding:max(6px, env(safe-area-inset-top)) 16px 2px; font-size:11px; }
+  .menu-button { width:34px; height:34px; gap:4px; padding:0 8px; }
+  .hud-bottom { padding:0 16px max(6px, env(safe-area-inset-bottom)); }
+  #timeline { height:16px; }
+  .speed-hud { place-self:start center; margin:4px 0 0; padding:4px 12px; }
+  .speed-hud b { font-size:16px; }
+  .lock-meter { height:20px; }
+  .gesture-hint { place-self:start center; margin:6px 0 0; }
+  .focus-tick { height:14px; }
+  .focus-tick.top { top:calc(50% - 1.2em - 14px); }
+  .focus-tick.bottom { top:calc(50% + 1.2em); }
+  .floating { bottom:8px; }
+}
+
