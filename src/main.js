@@ -8,10 +8,11 @@ import { renderSingle, fitSingle, createFlow, createPages, escapeHtml } from './
 import { createDrive } from './sync/drive.js';
 import { syncAll } from './sync/sync.js';
 import * as auth from './sync/auth.js';
+import { buildJournal, mergeWords, sessionsToStore } from './sync/journal.js';
 import * as dict from './dictionary.js';
 import { addBurst, computeStats, formatDuration } from './stats.js';
 
-export const VERSION = '3.1.2';
+export const VERSION = '3.2.0';
 if (globalThis.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
 /* ---------- small helpers ---------- */
@@ -131,7 +132,7 @@ function endBurst() {
   if (!b || !state.book || b.bookId !== state.book.id) return;
   const words = state.index - b.startIndex, end = Date.now();
   if (words <= 0) return;
-  state.session = addBurst(state.session, { bookId: b.bookId, start: b.start, end, words, activeMs: end - b.start, wpmSetting: state.wpm });
+  state.session = { ...addBurst(state.session, { bookId: b.bookId, start: b.start, end, words, activeMs: end - b.start, wpmSetting: state.wpm }), device: deviceId() };
   store.putSession(state.session).catch(() => {});
 }
 function jump(i, opts) { if (!state.book) return; state.index = Math.max(0, Math.min(state.book.words.length - 1, i)); render(opts); }
@@ -345,7 +346,7 @@ function renderWords() {
     b.innerHTML = `<span class="sq"></span><span class="label">${escapeHtml(w.word)}</span><span class="side">${known?.status === 'ok' ? '' : known?.status === 'notfound' ? 'not found' : 'to look up'}</span>`;
     b.onclick = () => showDefinition(w.word, w.context);
     const x = document.createElement('button'); x.type = 'button'; x.className = 'nier-button remove'; x.textContent = '×'; x.setAttribute('aria-label', `Remove ${w.word}`);
-    x.onclick = () => { dict.removeWord(w.word); renderWords(); };
+    x.onclick = () => { dict.removeWord(w.word, w.bookId); renderWords(); };
     row.append(b, x); return row;
   }));
 }
@@ -437,6 +438,32 @@ async function renderLibrary() {
 
 /* ---------- sync ---------- */
 const deviceName = () => prefs.get('device') || (/Android|iPad|Mobile/i.test(navigator.userAgent) ? 'Tablet' : 'Computer');
+/** A random id for this device (not its name, which you can change). */
+function deviceId() {
+  let id = prefs.get('deviceId');
+  if (!id) { id = [...crypto.getRandomValues(new Uint8Array(8))].map(b => b.toString(16).padStart(2, '0')).join(''); prefs.set('deviceId', id); }
+  return id;
+}
+/** Stats + looked-up words, exchanged as one journal file per device. */
+function journalSync() {
+  let seen = {}; try { seen = JSON.parse(prefs.get('journalSeen', '{}')); } catch { /* reset */ }
+  return {
+    deviceId: deviceId(), seen, lastUploaded: prefs.get('journalUploaded', ''),
+    build: async () => buildJournal({ deviceId: deviceId(), device: deviceName(), sessions: await store.listSessions(), words: dict.listWords(), removed: dict.listRemoved() }),
+    apply: async journals => {
+      if (!journals.length) return { sessions: 0, words: 0 };
+      const local = await store.listSessions();
+      const byId = new Map(local.map(x => [x.id, x]));
+      const fresh = sessionsToStore(byId, journals.flatMap(j => (j.sessions || []).map(x => ({ ...x, device: x.device || j.deviceId }))));
+      for (const x of fresh) await store.putSession(x);
+      const before = dict.listWords().length;
+      const merged = mergeWords([dict.listWords(), ...journals.map(j => j.words)], [dict.listRemoved(), ...journals.map(j => j.removed)]);
+      dict.setWordState(merged);
+      return { sessions: fresh.length, words: Math.max(0, merged.words.length - before) };
+    },
+    remember: (nextSeen, uploaded) => { prefs.set('journalSeen', JSON.stringify(nextSeen)); prefs.set('journalUploaded', uploaded); },
+  };
+}
 $('deviceName').value = deviceName();
 $('deviceName').onchange = e => prefs.set('device', e.target.value.trim() || deviceName());
 $('autoSync').checked = prefs.get('autoSync', 'true') === 'true';
@@ -461,7 +488,7 @@ async function runSync({ quiet = false } = {}) {
     $('disconnectButton').hidden = false;
     await saveNow();
     const summary = await syncAll({
-      drive, store, device: deviceName(), status: syncStatus,
+      drive, store, device: deviceName(), status: syncStatus, journal: journalSync(),
       importRemote: async (f, buffer) => {
         const id = await bookId(buffer);
         if (id !== f.appProperties.bookId) throw new Error('A downloaded book was damaged. Try syncing again.');
@@ -480,7 +507,9 @@ async function runSync({ quiet = false } = {}) {
         if (!state.playing) { jump(index); toast('Reading position updated from your other device.'); }
       },
     });
-    const bits = [summary.uploaded && `${summary.uploaded} sent`, summary.downloaded && `${summary.downloaded} received`, summary.positions && `${summary.positions} position${summary.positions === 1 ? '' : 's'} updated`].filter(Boolean);
+    const bits = [summary.uploaded && `${summary.uploaded} book${summary.uploaded === 1 ? '' : 's'} sent`, summary.downloaded && `${summary.downloaded} book${summary.downloaded === 1 ? '' : 's'} received`, summary.positions && `${summary.positions} position${summary.positions === 1 ? '' : 's'} updated`, summary.sessions && `${summary.sessions} reading session${summary.sessions === 1 ? '' : 's'}`, summary.words && `${summary.words} word${summary.words === 1 ? '' : 's'}`].filter(Boolean);
+    dict.fillMissing().catch(() => {});
+    if (state.book && document.querySelector('.menu-page.active')?.dataset.page === 'book') renderBookPage();
     syncStatus(`Synced with ${email} at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. ${bits.join(' · ') || 'Everything was already up to date.'}`);
     if (!quiet || bits.length) toast(`Sync complete${bits.length ? ` · ${bits.join(' · ')}` : ''}`, 'success');
     if (document.querySelector('.menu-page.active')?.dataset.page === 'library') renderLibrary();

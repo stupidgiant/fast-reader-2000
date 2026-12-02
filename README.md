@@ -42,7 +42,7 @@ src/timing.js               how long each word stays on screen
 src/import/pdf-clean.js     PDF clean-up: lines, headers/footers/page numbers, broken words, paragraphs, headings
 src/import/pdf.js, epub.js  PDF (PDF.js + its table of contents) and EPUB (spine, nav/NCX titles) import
 src/store.js                everything saved on the device (IndexedDB)
-src/sync/                   Google Drive app folder: merge rules, sync pass, sign-in
+src/sync/                   Google Drive app folder: merge rules, sync pass, sign-in, journals (stats + words)
 src/dictionary.js           Wiktionary look-ups, offline cache, your word list
 src/stats.js                reading sessions → stats
 src/ui/gestures.js          touch controls as a small state machine
@@ -52,7 +52,7 @@ sw.js, manifest.webmanifest offline install
 
 ```
 npm install     # test tools only
-npm test        # 25 tests: text, PDF clean-up, EPUB, sync, gestures, dictionary, stats, offline list
+npm test        # 29 tests: text, PDF clean-up, EPUB, sync, gestures, dictionary, stats, offline list
 npm start       # http://localhost:4173
 ```
 
@@ -66,7 +66,9 @@ using the `drive.appdata` permission: Stillword can't see anything else in your 
 normal Google storage. The newest position wins; if both devices read since the last sync at clearly
 different places, Stillword asks which to keep. Nothing is ever deleted from Drive automatically.
 The Google sign-in lasts about an hour; tap **Sync now** again after that.
-Not synced yet: reading stats and the word list stay on each device.
+Stats and looked-up words sync too: each device writes only its own `journal-<device>.json`
+(its reading sessions, the word list and removals) and reads the others', so nothing ever clashes.
+A word removed on one device disappears on the other, unless you look it up again later.
 
 Google Cloud project `stillword-86d06`, public Web client ID in `src/sync/auth.js`.
 Authorized JavaScript origins (set 2 Dec 2026): `https://stupidgiant.github.io` and `http://localhost:4173`.

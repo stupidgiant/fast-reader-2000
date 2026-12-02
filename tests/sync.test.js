@@ -69,3 +69,58 @@ test('two devices: books travel both ways, positions follow, clashes are asked o
   const names = [...drive.files.values()].map(f => f.name).sort();
   assert.deepEqual(names, ['book-A', 'book-B', 'progress-A.json'], 'one file per book, one progress file, nothing duplicated');
 });
+
+import { mergeWords, buildJournal, sessionsToStore } from '../src/sync/journal.js';
+
+test('journal: words merge per book; removals win unless looked up again later', () => {
+  const tablet = [{ word: 'ineffable', bookId: 'A', addedAt: 10 }, { word: 'farola', bookId: 'B', addedAt: 20 }];
+  const computer = [{ word: 'Ineffable', bookId: 'A', addedAt: 15, context: 'newer' }, { word: 'ineffable', bookId: 'B', addedAt: 5 }, { word: 'poste', bookId: 'B', addedAt: 30 }];
+  let m = mergeWords([tablet, computer], [{}, { 'B|farola': 25 }]);
+  assert.deepEqual(m.words.map(w => `${w.bookId}:${w.word}`), ['B:poste', 'A:Ineffable', 'B:ineffable'], 'farola removed on the computer after it was added');
+  assert.equal(m.words.find(w => w.bookId === 'A').context, 'newer');
+  m = mergeWords([m.words, [{ word: 'farola', bookId: 'B', addedAt: 40 }]], [m.removed]);
+  assert.ok(m.words.some(w => w.word === 'farola'), 'looked up again after removal: back');
+});
+
+test('journal: only own sessions are published; grown sessions replace old copies', () => {
+  const j = buildJournal({ deviceId: 'T', device: 'Tablet', sessions: [{ id: 'a', device: 'T' }, { id: 'b', device: 'C' }, { id: 'c' }], words: [], removed: {} });
+  assert.deepEqual(j.sessions.map(s => `${s.id}:${s.device}`), ['a:T', 'c:T']);
+  const local = new Map([['x', { id: 'x', end: 10, words: 100 }]]);
+  assert.deepEqual(sessionsToStore(local, [{ id: 'x', end: 10, words: 100 }, { id: 'x', end: 20, words: 150 }, { id: 'y', end: 5, words: 1 }]).map(s => s.id), ['x', 'y']);
+});
+
+test('sync: two devices exchange stats and words through their journals', async () => {
+  const drive = fakeDrive();
+  function device(id) {
+    const sessions = new Map(); let words = [], removed = {}, seen = {}, uploaded = '';
+    return {
+      sessions, get words() { return words; }, set words(v) { words = v; }, get removed() { return removed; }, set removed(v) { removed = v; },
+      journal: () => ({
+        deviceId: id, seen, lastUploaded: uploaded,
+        build: async () => buildJournal({ deviceId: id, device: id, sessions: [...sessions.values()], words, removed }),
+        apply: async js => { let n = 0; for (const s of sessionsToStore(sessions, js.flatMap(j => j.sessions))) { sessions.set(s.id, s); n++; } const m = mergeWords([words, ...js.map(j => j.words)], [removed, ...js.map(j => j.removed)]); const added = m.words.length - words.length; words = m.words; removed = m.removed; return { sessions: n, words: Math.max(0, added) }; },
+        remember: (s, u) => { seen = s; uploaded = u; },
+      }),
+    };
+  }
+  const T = device('T'), C = device('C');
+  const empty = fakeStore([]);
+  const run = d => syncAll({ drive, store: empty, importRemote: async () => {}, askConflict: async () => 'local', device: 'x', journal: d.journal() });
+  T.sessions.set('A:1', { id: 'A:1', bookId: 'A', start: 1, end: 2, words: 500, activeMs: 120000, device: 'T' });
+  T.words = [{ word: 'ineffable', bookId: 'A', addedAt: 1 }];
+  await run(T);
+  C.sessions.set('A:9', { id: 'A:9', bookId: 'A', start: 9, end: 10, words: 300, activeMs: 60000, device: 'C' });
+  let r = await run(C);
+  assert.deepEqual([r.sessions, r.words], [1, 1], 'computer receives the tablet session and word');
+  r = await run(T);
+  assert.deepEqual([r.sessions, r.words], [1, 0]);
+  assert.deepEqual([...T.sessions.keys()].sort(), ['A:1', 'A:9']);
+  // remove the word on the computer → gone on the tablet after both sync
+  C.words = []; C.removed = { 'A|ineffable': 5 };
+  await run(C); await run(T);
+  assert.equal(T.words.length, 0);
+  const before = drive.files.size; r = await run(T);
+  assert.equal(drive.files.size, before, 'no new files on a repeat sync');
+  assert.deepEqual([r.sessions, r.words], [0, 0]);
+  assert.deepEqual([...drive.files.values()].map(f => f.name).sort(), ['journal-C.json', 'journal-T.json']);
+});

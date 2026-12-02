@@ -1,6 +1,7 @@
 // One sync pass: send books the other device doesn't have, fetch books this device doesn't have,
 // then settle reading positions with decide(). Nothing is ever deleted from Drive.
 import { decide } from './merge.js';
+import { journalName } from './journal.js';
 
 export const bookName = id => `book-${id}`;
 export const progressName = id => `progress-${id}.json`;
@@ -14,9 +15,10 @@ export const progressName = id => `progress-${id}.json`;
  * @param {(text:string)=>void} [deps.status]
  * @param {(id:string, index:number)=>void} [deps.onPulled]
  * @param {string} deps.device
+ * @param {{deviceId:string, build:()=>Promise<object>, apply:(journals:object[])=>Promise<{sessions:number, words:number}>, seen:Record<string,string>, lastUploaded:string, remember:(seen:Record<string,string>, uploaded:string)=>void}} [deps.journal]  stats + words
  */
-export async function syncAll({ drive, store, importRemote, askConflict, status = () => {}, onPulled = () => {}, device, now = Date.now }) {
-  const summary = { uploaded: 0, downloaded: 0, positions: 0, conflicts: 0 };
+export async function syncAll({ drive, store, importRemote, askConflict, status = () => {}, onPulled = () => {}, device, journal, now = Date.now }) {
+  const summary = { uploaded: 0, downloaded: 0, positions: 0, conflicts: 0, sessions: 0, words: 0 };
   status('Checking Drive…');
   const files = await drive.list();
   const remoteBooks = new Map(), remoteProgress = new Map();
@@ -61,7 +63,7 @@ export async function syncAll({ drive, store, importRemote, askConflict, status 
       action = (await askConflict(metaById.get(id), local, remote)) === 'local' ? 'push' : 'pull';
     }
     if (action === 'push' && local) {
-      const record = { bookId: id, index: local.index, total: local.total, updatedAt: local.updatedAt, device };
+      const record = { bookId: id, index: local.index, total: local.total, updatedAt: local.updatedAt, device, finishedAt: local.finishedAt };
       const body = new Blob([JSON.stringify(record)], { type: 'application/json' });
       const saved = rf ? await drive.update(rf.id, body) : await drive.create(progressName(id), body, { stillword: 'progress', bookId: id });
       const latest = (await store.getProgress(id)) || local; // you may have kept reading during the upload
@@ -69,10 +71,33 @@ export async function syncAll({ drive, store, importRemote, askConflict, status 
       await store.putProgress({ ...latest, dirty: !untouched, syncedAt: now(), remoteStamp: local.updatedAt, remoteModified: saved.modifiedTime });
       summary.positions++;
     } else if (action === 'pull' && remote) {
-      await store.putProgress({ id, index: remote.index, total: remote.total ?? local?.total, updatedAt: remote.updatedAt, device: remote.device, dirty: false, syncedAt: now(), remoteStamp: remote.updatedAt, remoteModified: rf.modifiedTime });
+      await store.putProgress({ id, index: remote.index, total: remote.total ?? local?.total, updatedAt: remote.updatedAt, device: remote.device, finishedAt: remote.finishedAt ?? local?.finishedAt, dirty: false, syncedAt: now(), remoteStamp: remote.updatedAt, remoteModified: rf.modifiedTime });
       onPulled(id, remote.index);
       summary.positions++;
     }
+  }
+
+  // Stats and looked-up words: read the other devices' journals, then publish ours.
+  if (journal) {
+    status('Syncing stats and words…');
+    const journals = files.filter(f => f.appProperties?.stillword === 'journal');
+    const seen = { ...journal.seen }, incoming = [];
+    for (const f of journals) {
+      if (f.appProperties.deviceId === journal.deviceId || seen[f.id] === f.modifiedTime) continue;
+      incoming.push(await drive.downloadJson(f.id));
+      seen[f.id] = f.modifiedTime;
+    }
+    const applied = await journal.apply(incoming);
+    summary.sessions = applied.sessions; summary.words = applied.words;
+    const text = JSON.stringify(await journal.build());
+    let uploaded = journal.lastUploaded;
+    const own = journals.find(f => f.appProperties.deviceId === journal.deviceId);
+    if (text !== journal.lastUploaded || !own) {
+      const body = new Blob([text], { type: 'application/json' });
+      const saved = own ? await drive.update(own.id, body) : await drive.create(journalName(journal.deviceId), body, { stillword: 'journal', deviceId: journal.deviceId });
+      seen[saved.id] = saved.modifiedTime; uploaded = text;
+    }
+    journal.remember(seen, uploaded);
   }
   return summary;
 }

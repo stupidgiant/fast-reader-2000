@@ -45,7 +45,7 @@ export const htmlToText = (html, Parser = globalThis.DOMParser) => {
 };
 
 /* ---------- device storage ---------- */
-const KEY_CACHE = 'stillword:dict:', KEY_WORDS = 'stillword:words';
+const KEY_CACHE = 'stillword:dict:', KEY_WORDS = 'stillword:words', KEY_REMOVED = 'stillword:wordsRemoved';
 const read = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 const write = (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch { /* storage full or blocked */ } };
 export const cached = word => read(KEY_CACHE + word.toLowerCase(), null);
@@ -80,13 +80,22 @@ export async function lookup(word, { fetchImpl = (...a) => fetch(...a) } = {}) {
 }
 
 /* ---------- your word list ---------- */
+// One entry per word per book. Removals are remembered (with the time) so they sync to your other device.
+const sameEntry = (a, b) => a.word.toLowerCase() === b.word.toLowerCase() && (a.bookId || '') === (b.bookId || '');
 export const listWords = () => read(KEY_WORDS, []);
+export const listRemoved = () => read(KEY_REMOVED, {});
 export function saveWord(entry) {
-  const words = listWords().filter(w => w.word.toLowerCase() !== entry.word.toLowerCase());
+  const words = listWords().filter(w => !sameEntry(w, entry));
   words.unshift({ ...entry, addedAt: Date.now() });
-  write(KEY_WORDS, words.slice(0, 1000));
+  write(KEY_WORDS, words.slice(0, 2000));
 }
-export function removeWord(word) { write(KEY_WORDS, listWords().filter(w => w.word.toLowerCase() !== word.toLowerCase())); }
+export function removeWord(word, bookId) {
+  const target = { word, bookId };
+  write(KEY_WORDS, listWords().filter(w => !sameEntry(w, target)));
+  const removed = listRemoved(); removed[`${bookId || ''}|${word.toLowerCase()}`] = Date.now(); write(KEY_REMOVED, removed);
+}
+/** Replace the word list after a sync merge. */
+export function setWordState({ words, removed }) { write(KEY_WORDS, words.slice(0, 2000)); write(KEY_REMOVED, removed); }
 
 /** Fetch definitions for saved words that were looked up offline. */
 export async function fillMissing() {

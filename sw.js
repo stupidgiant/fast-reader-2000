@@ -1,6 +1,6 @@
 // Offline support: the whole app is stored on the device the first time you open it.
 // Bump VERSION whenever any file changes, so devices pick up the update.
-const VERSION = 'stillword-3.1.2';
+const VERSION = 'stillword-3.2.0';
 const FILES = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',
@@ -8,7 +8,7 @@ const FILES = [
   './vendor/fonts/zen-kaku-gothic-new-latin-400-normal.woff2', './vendor/fonts/zen-kaku-gothic-new-latin-500-normal.woff2', './vendor/fonts/zen-kaku-gothic-new-latin-700-normal.woff2',
   './src/main.js', './src/store.js', './src/dictionary.js', './src/stats.js', './src/text.js', './src/book.js', './src/timing.js',
   './src/import/index.js', './src/import/pdf.js', './src/import/pdf-clean.js', './src/import/epub.js',
-  './src/sync/drive.js', './src/sync/sync.js', './src/sync/merge.js', './src/sync/auth.js',
+  './src/sync/drive.js', './src/sync/sync.js', './src/sync/merge.js', './src/sync/journal.js', './src/sync/auth.js',
   './src/ui/gestures.js', './src/ui/views.js',
 ];
 
