@@ -1,0 +1,394 @@
+// Stillword — wiring: reading, gestures, menu, library, sync.
+import * as store from './store.js';
+import { importBook, formatOf, bookId } from './import/index.js';
+import { findByStart, stepSentence } from './book.js';
+import { wordDelay } from './timing.js';
+import { createGestures } from './ui/gestures.js';
+import { renderSingle, createFlow, createPages, escapeHtml } from './ui/views.js';
+import { createDrive } from './sync/drive.js';
+import { syncAll } from './sync/sync.js';
+import * as auth from './sync/auth.js';
+
+export const VERSION = '3.0.0';
+if (globalThis.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
+
+/* ---------- small helpers ---------- */
+const $ = id => document.getElementById(id);
+const prefs = {
+  get: (k, d = null) => { try { const v = localStorage.getItem(`stillword:${k}`); return v === null ? d : v; } catch { return d; } },
+  set: (k, v) => { try { localStorage.setItem(`stillword:${k}`, String(v)); } catch { /* private mode */ } },
+};
+let toastTimer;
+function toast(message, kind = '', ms = 2800) {
+  const el = $('toast'); el.textContent = message; el.className = `toast show ${kind}`;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => el.classList.remove('show'), ms);
+}
+/** NieR-style system dialog. actions: [{label, value}] → resolves with the chosen value. */
+function ask(title, text, actions) {
+  return new Promise(resolve => {
+    $('dialogTitle').textContent = title; $('dialogText').textContent = text;
+    $('dialogActions').replaceChildren(...actions.map(a => {
+      const b = document.createElement('button'); b.type = 'button'; b.className = 'nier-button';
+      b.innerHTML = `<span class="sq"></span>${escapeHtml(a.label)}`;
+      b.onclick = () => { $('dialog').hidden = true; resolve(a.value); };
+      return b;
+    }));
+    $('dialog').hidden = false; $('dialogActions').firstElementChild?.focus();
+  });
+}
+
+/* ---------- state ---------- */
+const state = {
+  book: null, index: 0, playing: false, timer: 0,
+  wpm: clampWpm(Number(prefs.get('wpm', 300))),
+  mode: ['single', 'flow', 'pages'].includes(prefs.get('mode')) ? prefs.get('mode') : 'single',
+  lastReadingMode: 'single', night: prefs.get('night') === 'true', glide: prefs.get('glide') === 'true',
+  progress: null, saveTimer: 0, suppressClick: false,
+};
+if (state.mode !== 'pages') state.lastReadingMode = state.mode;
+function clampWpm(v) { return Number.isFinite(v) ? Math.max(100, Math.min(900, Math.round(v / 25) * 25)) : 300; }
+
+const flow = createFlow($('flowView'), $('flowText'));
+const pages = createPages($('pagesText'));
+
+/* ---------- drawing ---------- */
+function render({ scrollPages = false, animate = false } = {}) {
+  const book = state.book;
+  if (!book) return;
+  const i = state.index, word = book.words[i];
+  const para = book.paras[findByStart(book.paras, i)];
+  const c = findByStart(book.chapters, i), chapter = book.chapters[c];
+  if (state.mode === 'single') { renderSingle($('singleWord'), word); $('singleWord').classList.toggle('heading', para?.kind === 'h'); }
+  else if (state.mode === 'flow') flow.show(i, animate);
+  else pages.show(i, { scroll: scrollPages });
+  $('timeline').value = i;
+  const pct = Math.floor((i / Math.max(1, book.words.length - 1)) * 100);
+  $('progressText').textContent = `${pct}%`;
+  $('chapterTitle').textContent = book.chapters.length > 1 ? chapter.title : '';
+  $('positionText').textContent = `Word ${(i + 1).toLocaleString()} / ${book.words.length.toLocaleString()}`;
+  $('chapterProgress').textContent = book.chapters.length > 1 ? `Part ${c + 1} / ${book.chapters.length}` : '';
+  const left = Math.ceil((book.words.length - i - 1) / state.wpm);
+  $('timeLeft').textContent = left > 0 ? `${left >= 60 ? `${Math.floor(left / 60)} h ` : ''}${left % 60} min left` : 'Finished';
+  scheduleSave();
+}
+
+function setMode(mode) {
+  state.mode = mode; prefs.set('mode', mode);
+  if (mode !== 'pages') state.lastReadingMode = mode;
+  else stop();
+  $('stage').className = `stage mode-${mode}`;
+  document.body.classList.toggle('mode-is-flow', mode === 'flow');
+  for (const b of $('modeChoices').children) b.classList.toggle('active', b.dataset.mode === mode);
+  $('gestureHint').classList.remove('show');
+  render({ scrollPages: true });
+}
+
+/* ---------- playback ---------- */
+let wakeLock = null;
+async function keepAwake(on) {
+  try {
+    if (on && !wakeLock && navigator.wakeLock) { wakeLock = await navigator.wakeLock.request('screen'); wakeLock.addEventListener?.('release', () => { wakeLock = null; }); }
+    if (!on && wakeLock) { await wakeLock.release(); wakeLock = null; }
+  } catch { wakeLock = null; }
+}
+function delayFor(i) {
+  const book = state.book, para = book.paras[findByStart(book.paras, i)];
+  const lastOfPara = para && i === para.end - 1;
+  return wordDelay(book.words[i], state.wpm, { paragraphEnd: lastOfPara && para.kind === 'p', heading: lastOfPara && para.kind === 'h' });
+}
+function tick() {
+  if (state.index >= state.book.words.length - 1) { stop(); toast('End of the book.', 'success'); return; }
+  state.index++;
+  render({ animate: state.glide });
+  state.timer = setTimeout(tick, delayFor(state.index));
+}
+function play() {
+  if (!state.book || state.playing || state.mode === 'pages') return false;
+  state.playing = true; flow.recenter(false); $('recenter').hidden = true;
+  $('playIcon').textContent = '❚❚'; $('playText').textContent = 'Pause';
+  state.timer = setTimeout(tick, delayFor(state.index));
+  keepAwake(true);
+  return true;
+}
+function stop() {
+  if (state.playing) saveNow();
+  state.playing = false; clearTimeout(state.timer); gestures.reset();
+  $('playIcon').textContent = '▶'; $('playText').textContent = 'Play';
+  keepAwake(false);
+}
+function jump(i, opts) { if (!state.book) return; state.index = Math.max(0, Math.min(state.book.words.length - 1, i)); render(opts); }
+function setWpm(v) {
+  state.wpm = clampWpm(v); prefs.set('wpm', state.wpm);
+  $('speed').value = state.wpm; $('speedOutput').value = state.wpm;
+  if (state.book) render(); // the next word's timing picks up the new speed
+}
+
+/* ---------- saving your place ---------- */
+function scheduleSave() { if (!state.saveTimer) state.saveTimer = setTimeout(saveNow, 1500); }
+async function saveNow() {
+  clearTimeout(state.saveTimer); state.saveTimer = 0;
+  if (!state.book) return;
+  const prev = state.progress?.id === state.book.id ? state.progress : {};
+  if (prev.index === state.index) return;
+  state.progress = { ...prev, id: state.book.id, index: state.index, total: state.book.words.length, updatedAt: Date.now(), dirty: true, device: deviceName() };
+  try { await store.putProgress(state.progress); } catch { toast('Could not save your place on this device.', 'error'); }
+}
+
+/* ---------- gestures ---------- */
+let hudTimer, hintTimer;
+function hud(stateLabel, direction = 0) {
+  clearTimeout(hudTimer);
+  $('speedHudValue').textContent = state.wpm; $('speedHudState').textContent = stateLabel;
+  const el = $('speedHud'); el.classList.add('show');
+  el.classList.toggle('locked', gestures.locked); el.classList.toggle('faster', direction > 0); el.classList.toggle('slower', direction < 0);
+}
+const hideHud = ms => { clearTimeout(hudTimer); hudTimer = setTimeout(() => $('speedHud').classList.remove('show'), ms); };
+function showHint() {
+  if (state.mode === 'pages' || !state.book) return;
+  $('gestureHint').classList.add('show'); clearTimeout(hintTimer);
+  hintTimer = setTimeout(() => $('gestureHint').classList.remove('show'), 4500);
+}
+const vibrate = p => { try { navigator.vibrate?.(p); } catch { /* unsupported */ } };
+const gestures = createGestures({
+  isPlaying: () => state.playing, play, stop, getWpm: () => state.wpm, setWpm, mode: () => state.mode,
+  pan: (dx, dy) => { stop(); $('recenter').hidden = !flow.pan(dx, dy); },
+  sentence: d => { if (state.book) jump(stepSentence(state.book, state.index, d)); },
+  feedback: e => {
+    if (e.type === 'hold') { vibrate(8); hud('HOLD · ▲ LOCK'); prefs.set('hintSeen', 'true'); $('gestureHint').classList.remove('show'); }
+    else if (e.type === 'adjust') hud(e.locked ? 'LOCKED' : 'HOLD · ▲ LOCK', e.direction);
+    else if (e.type === 'lock') vibrate([12, 40, 12]);
+    else if (e.type === 'locked') { hud('LOCKED · TAP TO STOP'); hideHud(1800); }
+    else if (e.type === 'release') hideHud(700);
+    else if (e.type === 'stopped') { hud('STOPPED'); hideHud(900); }
+    else if (e.type === 'tap' && state.mode === 'single') showHint();
+  },
+});
+const stage = $('stage');
+const capture = id => { try { stage.setPointerCapture(id); } catch { /* gone */ } };
+stage.addEventListener('contextmenu', e => { if (state.mode !== 'pages') e.preventDefault(); });
+stage.addEventListener('pointerdown', e => {
+  if (!state.book || (e.button || 0) > 0 || e.target.closest('button, a, input')) return;
+  if (gestures.down(e.clientX, e.clientY, e.pointerId)) capture(e.pointerId);
+});
+stage.addEventListener('pointermove', e => gestures.move(e.clientX, e.clientY, e.pointerId));
+stage.addEventListener('pointerup', e => { state.suppressClick = gestures.up(e.clientX, e.clientY, e.pointerId).suppressClick; setTimeout(() => { state.suppressClick = false; }, 0); });
+stage.addEventListener('pointercancel', e => gestures.up(e.clientX, e.clientY, e.pointerId, true));
+// Pointer capture makes the click land on the stage, so find the word under the finger ourselves.
+stage.addEventListener('click', e => {
+  if (state.suppressClick || state.mode !== 'flow') return;
+  const el = document.elementFromPoint(e.clientX, e.clientY)?.closest?.('#flowText [data-i]');
+  if (el) { stop(); jump(+el.dataset.i); }
+});
+$('flowView').addEventListener('wheel', e => { e.preventDefault(); stop(); $('recenter').hidden = !flow.pan(-e.deltaX, -e.deltaY * (e.deltaMode === 1 ? 40 : 1)); }, { passive: false });
+$('recenter').onclick = () => { flow.recenter(); $('recenter').hidden = true; };
+$('pagesText').addEventListener('click', e => {
+  const nav = e.target.closest('[data-chapter]');
+  if (nav) { jump(state.book.chapters[+nav.dataset.chapter].start, { scrollPages: true }); return; }
+  const w = e.target.closest('[data-i]');
+  if (w) { state.index = +w.dataset.i; setMode(state.lastReadingMode); }
+});
+new ResizeObserver(() => flow.reposition()).observe($('flowView'));
+document.fonts?.ready?.then(() => flow.reposition());
+
+/* ---------- opening books ---------- */
+async function openBook(id, message = '') {
+  stop(); await saveNow();
+  const book = await store.getBook(id);
+  if (!book) { toast('That book is no longer on this device.', 'error'); return; }
+  state.book = book; state.progress = (await store.getProgress(id)) || null;
+  state.index = Math.min(state.progress?.index || 0, book.words.length - 1);
+  flow.setBook(book); pages.setBook(book);
+  $('bookTitle').textContent = book.title; document.title = `${book.title} — Stillword`;
+  $('timeline').max = book.words.length - 1;
+  document.body.classList.add('has-book'); prefs.set('lastBook', id);
+  closeMenu(); setMode(state.mode); renderContents();
+  const parts = [message || book.title, state.index ? `resumed at ${Math.floor(state.index / Math.max(1, book.words.length - 1) * 100)}%` : ''].filter(Boolean);
+  toast(parts.join(' · '), 'success', 3600);
+  if (prefs.get('hintSeen') !== 'true') setTimeout(showHint, 3800);
+}
+
+async function importFile(file) {
+  if (!file) return;
+  if (!formatOf(file)) { toast('Please choose a PDF or EPUB file.', 'error'); return; }
+  stop();
+  toast(`Importing “${file.name}”…`, '', 600000);
+  try {
+    const buffer = await file.arrayBuffer();
+    const id = await bookId(buffer);
+    if (await store.getBook(id)) { await openBook(id, 'Already in your library · opened'); return; }
+    const book = await importBook(file, buffer, (n, total) => { if (n % 5 === 0 || n === total) toast(`Reading page ${n} of ${total}…`, '', 600000); });
+    await store.saveBook(book, file);
+    store.keepStorage();
+    await openBook(book.id, `Book loaded · ${book.words.length.toLocaleString()} words · ${book.chapters.length} part${book.chapters.length === 1 ? '' : 's'}`);
+    if (autoSyncReady()) runSync({ quiet: true });
+  } catch (error) {
+    console.error(error);
+    toast(error.message === 'NO_TEXT' ? 'No text found. This may be a scanned PDF that needs OCR first.' : `Could not import: ${error.message}`, 'error', 6000);
+  }
+}
+$('fileInput').onchange = e => { importFile(e.target.files[0]); e.target.value = ''; };
+$('openFromEmpty').onclick = $('openBook').onclick = () => $('fileInput').click();
+document.addEventListener('dragover', e => { e.preventDefault(); document.body.classList.add('dragging'); });
+document.addEventListener('dragleave', e => { if (!e.relatedTarget) document.body.classList.remove('dragging'); });
+document.addEventListener('drop', e => { e.preventDefault(); document.body.classList.remove('dragging'); importFile(e.dataTransfer?.files?.[0]); });
+
+/* ---------- menu ---------- */
+function openMenu(page) { document.body.classList.add('menu-open'); $('menuButton').setAttribute('aria-expanded', 'true'); if (page) showPage(page); }
+function closeMenu() { document.body.classList.remove('menu-open'); $('menuButton').setAttribute('aria-expanded', 'false'); }
+function showPage(page) {
+  document.querySelectorAll('.menu-tabs [data-page]').forEach(b => b.classList.toggle('active', b.dataset.page === page));
+  document.querySelectorAll('.menu-page').forEach(p => p.classList.toggle('active', p.dataset.page === page));
+  if (page === 'library') renderLibrary();
+  if (page === 'contents') renderContents();
+}
+$('menuButton').onclick = () => (document.body.classList.contains('menu-open') ? closeMenu() : openMenu());
+$('menuClose').onclick = $('menuBackdrop').onclick = closeMenu;
+$('hudTitle').onclick = () => { if (state.book) openMenu('contents'); };
+document.querySelectorAll('.menu-tabs [data-page]').forEach(b => { b.onclick = () => showPage(b.dataset.page); });
+$('modeChoices').onclick = e => { const b = e.target.closest('[data-mode]'); if (b) setMode(b.dataset.mode); };
+$('playButton').onclick = () => (state.playing ? stop() : play());
+$('prevSentence').onclick = () => state.book && jump(stepSentence(state.book, state.index, -1));
+$('nextSentence').onclick = () => state.book && jump(stepSentence(state.book, state.index, 1));
+$('speed').oninput = e => setWpm(+e.target.value);
+$('timeline').oninput = e => { stop(); jump(+e.target.value); };
+function setNight(on) { state.night = on; prefs.set('night', on); document.body.classList.toggle('night', on); $('nightToggle').classList.toggle('active', on); document.querySelector('meta[name="theme-color"]').content = on ? '#000000' : '#e6e1cd'; }
+function setGlide(on) { state.glide = on; prefs.set('glide', on); $('glideToggle').classList.toggle('active', on); }
+$('nightToggle').onclick = () => setNight(!state.night);
+$('glideToggle').onclick = () => setGlide(!state.glide);
+
+function renderContents() {
+  const list = $('contentsList'), book = state.book;
+  if (!book) return;
+  $('contentsHeading').textContent = book.title;
+  const current = findByStart(book.chapters, state.index);
+  list.replaceChildren(...book.chapters.map((ch, c) => {
+    const b = document.createElement('button'); b.type = 'button'; b.className = `nier-button row-button${c === current ? ' active' : ''}`;
+    const pct = Math.floor(ch.start / Math.max(1, book.words.length - 1) * 100);
+    b.innerHTML = `<span class="sq"></span><span class="label">${escapeHtml(ch.title)}</span><span class="side">${pct}%</span>`;
+    b.onclick = () => { stop(); jump(ch.start, { scrollPages: true }); closeMenu(); toast(ch.title); };
+    return b;
+  }));
+}
+async function renderLibrary() {
+  const list = $('libraryList');
+  try {
+    const [metas, progress] = await Promise.all([store.listMeta(), store.listProgress()]);
+    const pos = new Map(progress.map(p => [p.id, p]));
+    metas.sort((a, b) => (pos.get(b.id)?.updatedAt || b.addedAt) - (pos.get(a.id)?.updatedAt || a.addedAt));
+    if (!metas.length) { list.innerHTML = '<p class="menu-note">No books yet.</p>'; return; }
+    list.replaceChildren(...metas.map(m => {
+      const row = document.createElement('div'); row.className = 'library-item';
+      const open = document.createElement('button'); open.type = 'button'; open.className = `nier-button row-button${m.id === state.book?.id ? ' active' : ''}`;
+      const pct = Math.floor(((pos.get(m.id)?.index || 0) / Math.max(1, m.wordCount - 1)) * 100);
+      open.innerHTML = `<span class="sq"></span><span class="label">${escapeHtml(m.title)}</span><span class="side">${pct}%</span>`;
+      open.onclick = () => openBook(m.id, 'Opened');
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'nier-button remove'; remove.textContent = '×'; remove.setAttribute('aria-label', `Remove ${m.title} from this device`);
+      remove.onclick = async () => {
+        const ok = await ask('Remove from this device?', `“${m.title}” will be removed from this device only. If it was synced, it stays in your Google Drive and can come back with the next sync.`, [{ label: 'Remove from this device', value: true }, { label: 'Cancel', value: false }]);
+        if (!ok) return;
+        await store.removeBook(m.id);
+        if (state.book?.id === m.id) { stop(); state.book = null; document.body.classList.remove('has-book'); $('bookTitle').textContent = 'Stillword'; $('chapterTitle').textContent = ''; $('progressText').textContent = ''; }
+        renderLibrary();
+      };
+      row.append(open, remove);
+      return row;
+    }));
+    const estimate = await navigator.storage?.estimate?.();
+    const persisted = await navigator.storage?.persisted?.();
+    $('storageNote').textContent = `${metas.length} book${metas.length === 1 ? '' : 's'}${estimate ? ` · ${(estimate.usage / 1048576).toFixed(0)} MB used` : ''}${persisted ? ' · protected from automatic clean-up' : ''}`;
+  } catch { list.innerHTML = '<p class="menu-note">Could not open this device’s book storage.</p>'; }
+}
+
+/* ---------- sync ---------- */
+const deviceName = () => prefs.get('device') || (/Android|iPad|Mobile/i.test(navigator.userAgent) ? 'Tablet' : 'Computer');
+$('deviceName').value = deviceName();
+$('deviceName').onchange = e => prefs.set('device', e.target.value.trim() || deviceName());
+$('autoSync').checked = prefs.get('autoSync', 'true') === 'true';
+$('autoSync').onchange = e => prefs.set('autoSync', e.target.checked);
+const drive = createDrive(auth.getToken);
+let syncing = false;
+const autoSyncReady = () => $('autoSync').checked && !!auth.getToken() && navigator.onLine && !syncing;
+const syncStatus = t => { $('syncStatus').textContent = t; };
+
+async function runSync({ quiet = false } = {}) {
+  if (syncing) return;
+  if (!navigator.onLine) { syncStatus('Offline. Your books and places are saved on this device; sync when you’re back online.'); if (!quiet) toast('Offline — sync later.'); return; }
+  syncing = true; $('syncButton').disabled = true;
+  try {
+    const { email } = await auth.connect({ hint: prefs.get('account', '') });
+    const bound = prefs.get('account');
+    if (bound !== email) {
+      const ok = await ask('Sync with this account?', bound ? `This device used to sync with ${bound}.\nNow signed in as ${email}.\n\nSync this device’s library with ${email}?` : `Your library will sync with the Google Drive of\n${email}.\n\nUse the same account on your other device.`, [{ label: `Yes, use ${email}`, value: true }, { label: 'Cancel', value: false }]);
+      if (!ok) { syncStatus('Sync cancelled.'); return; }
+      prefs.set('account', email);
+    }
+    $('disconnectButton').hidden = false;
+    await saveNow();
+    const summary = await syncAll({
+      drive, store, device: deviceName(), status: syncStatus,
+      importRemote: async (f, buffer) => {
+        const id = await bookId(buffer);
+        if (id !== f.appProperties.bookId) throw new Error('A downloaded book was damaged. Try syncing again.');
+        const name = f.appProperties.fileName || `${f.appProperties.title || 'book'}.${f.appProperties.format || 'pdf'}`;
+        const file = new File([buffer], name, { type: f.appProperties.format === 'epub' ? 'application/epub+zip' : 'application/pdf' });
+        await store.saveBook(await importBook(file, buffer), file);
+      },
+      askConflict: async (meta, local, remote) => {
+        const pct = p => `${Math.floor((p.index / Math.max(1, (meta?.wordCount || p.total || 1) - 1)) * 100)}%`;
+        const when = t => new Date(t).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+        return ask('Two reading positions', `“${meta?.title || 'A book'}” was read on both devices.\n\n${deviceName()}: ${pct(local)} (${when(local.updatedAt)})\n${remote.device || 'Other device'}: ${pct(remote)} (${when(remote.updatedAt)})`, [{ label: `Keep ${deviceName()} · ${pct(local)}`, value: 'local' }, { label: `Use ${remote.device || 'other device'} · ${pct(remote)}`, value: 'remote' }]);
+      },
+      onPulled: (id, index) => {
+        if (state.book?.id !== id) return;
+        state.progress = { ...(state.progress || {}), id, index, dirty: false };
+        if (!state.playing) { jump(index); toast('Reading position updated from your other device.'); }
+      },
+    });
+    const bits = [summary.uploaded && `${summary.uploaded} sent`, summary.downloaded && `${summary.downloaded} received`, summary.positions && `${summary.positions} position${summary.positions === 1 ? '' : 's'} updated`].filter(Boolean);
+    syncStatus(`Synced with ${email} at ${new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}. ${bits.join(' · ') || 'Everything was already up to date.'}`);
+    if (!quiet || bits.length) toast(`Sync complete${bits.length ? ` · ${bits.join(' · ')}` : ''}`, 'success');
+    if (document.querySelector('.menu-page.active')?.dataset.page === 'library') renderLibrary();
+    if (state.progress) state.progress = (await store.getProgress(state.progress.id)) || state.progress;
+  } catch (error) {
+    console.error(error);
+    syncStatus(error.message);
+    if (!quiet) toast(error.message, 'error', 5000);
+  } finally { syncing = false; $('syncButton').disabled = false; }
+}
+$('syncButton').onclick = () => runSync();
+$('disconnectButton').onclick = () => { auth.disconnect(); $('disconnectButton').hidden = true; syncStatus('Disconnected. Books stay on this device.'); };
+setInterval(() => { if (autoSyncReady() && !state.playing) runSync({ quiet: true }); }, 3 * 60 * 1000);
+window.addEventListener('online', () => { auth.prepareAuth(); if (autoSyncReady()) runSync({ quiet: true }); });
+
+/* ---------- keyboard & lifecycle ---------- */
+document.addEventListener('keydown', e => {
+  if (!$('dialog').hidden) return;
+  if (e.key === 'Escape') { closeMenu(); return; }
+  if (['INPUT', 'TEXTAREA'].includes(document.activeElement?.tagName) && document.activeElement.type !== 'range') return;
+  if (e.key.toLowerCase() === 'm') { document.body.classList.contains('menu-open') ? closeMenu() : openMenu(); return; }
+  if (!state.book) return;
+  if (e.code === 'Space') { e.preventDefault(); state.playing ? stop() : play(); }
+  else if (e.key === 'ArrowLeft') { e.preventDefault(); jump(state.index - 1); }
+  else if (e.key === 'ArrowRight') { e.preventDefault(); jump(state.index + 1); }
+  else if (e.key.toLowerCase() === 'j') jump(stepSentence(state.book, state.index, -1));
+  else if (e.key.toLowerCase() === 'k') jump(stepSentence(state.book, state.index, 1));
+});
+document.addEventListener('visibilitychange', () => { if (document.hidden) { stop(); saveNow(); } else if (state.playing) keepAwake(true); });
+window.addEventListener('pagehide', () => saveNow());
+
+/* ---------- start ---------- */
+document.body.classList.toggle('is-touch', matchMedia('(pointer: coarse)').matches);
+setNight(state.night); setGlide(state.glide); setWpm(state.wpm); setMode(state.mode);
+$('versionNote').textContent = `Stillword ${VERSION}`;
+auth.prepareAuth();
+if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
+  navigator.serviceWorker.register('sw.js').then(reg => {
+    reg.addEventListener('updatefound', () => {
+      const w = reg.installing;
+      w?.addEventListener('statechange', () => { if (w.state === 'installed' && navigator.serviceWorker.controller) toast('A new version is ready. Close and reopen Stillword to use it.', '', 6000); });
+    });
+  }).catch(() => {});
+}
+const last = prefs.get('lastBook');
+if (last) store.getBook(last).then(b => b && openBook(last)).catch(() => {});
+window.stillword = { state, openBook, importFile, store, jump, setMode }; // handy for debugging

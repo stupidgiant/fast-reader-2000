@@ -1,0 +1,142 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+    <meta name="theme-color" content="#e6e1cd" />
+    <meta name="description" content="Stillword — read PDFs and EPUBs one word at a time." />
+    <title>Stillword</title>
+    <link rel="manifest" href="manifest.webmanifest" />
+    <link rel="icon" href="icons/icon.svg" type="image/svg+xml" />
+    <link rel="apple-touch-icon" href="icons/icon-192.png" />
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <div class="app">
+      <header class="hud-top">
+        <button class="menu-button" id="menuButton" type="button" aria-label="Open menu" aria-expanded="false"><span></span><span></span><span></span></button>
+        <button class="hud-title" id="hudTitle" type="button" aria-label="Contents"><span id="bookTitle">Stillword</span><span class="hud-chapter" id="chapterTitle"></span></button>
+        <div class="hud-progress" id="progressText"></div>
+      </header>
+
+      <main class="reader">
+        <div class="stage mode-single" id="stage">
+          <div class="empty-state" id="emptyState">
+            <p class="sys-label">■ STANDBY</p>
+            <p class="empty-title">No book loaded</p>
+            <button class="nier-button" id="openFromEmpty" type="button"><span class="sq"></span>Open a book</button>
+            <p class="empty-hint">PDF or EPUB · saved on this device<span class="desktop-only"> · or drop a file anywhere</span></p>
+          </div>
+
+          <div class="view view-single" id="singleView">
+            <span class="focus-tick top" aria-hidden="true"></span>
+            <p class="single-word" id="singleWord"></p>
+            <span class="focus-tick bottom" aria-hidden="true"></span>
+          </div>
+          <div class="view view-flow" id="flowView">
+            <span class="reading-marker" aria-hidden="true"></span>
+            <div class="flow-text" id="flowText"></div>
+            <button class="nier-button floating" id="recenter" type="button" hidden><span class="sq"></span>Back to current word</button>
+          </div>
+          <div class="view view-pages" id="pagesView"><div class="pages-text" id="pagesText"></div></div>
+
+          <div class="speed-hud" id="speedHud" aria-live="polite">
+            <span class="speed-arrow left">◀</span>
+            <span class="speed-value"><b id="speedHudValue">250</b> WPM</span>
+            <span class="speed-arrow right">▶</span>
+            <span class="speed-state" id="speedHudState">HOLD</span>
+          </div>
+          <p class="gesture-hint" id="gestureHint">Hold to read · slide ◀ ▶ for speed · swipe ▲ to lock · tap to stop</p>
+        </div>
+      </main>
+
+      <footer class="hud-bottom">
+        <input id="timeline" type="range" min="0" value="0" aria-label="Position in book" />
+        <div class="timeline-meta"><span id="positionText"></span><span id="chapterProgress"></span><span id="timeLeft"></span></div>
+      </footer>
+    </div>
+
+    <div class="menu-backdrop" id="menuBackdrop"></div>
+    <aside class="menu" id="menu" aria-label="Menu">
+      <div class="menu-head">
+        <span class="menu-logo">STILLWORD</span>
+        <button class="menu-close" id="menuClose" type="button" aria-label="Close menu">×</button>
+      </div>
+      <nav class="menu-tabs" role="tablist">
+        <button data-page="read" class="active" type="button" role="tab">Read</button>
+        <button data-page="contents" type="button" role="tab">Contents</button>
+        <button data-page="library" type="button" role="tab">Library</button>
+        <button data-page="sync" type="button" role="tab">Sync</button>
+      </nav>
+
+      <section class="menu-page active" data-page="read">
+        <h3 class="menu-section">Playback</h3>
+        <div class="play-row">
+          <button class="nier-button square" id="prevSentence" type="button" aria-label="Previous sentence">◀</button>
+          <button class="nier-button grow" id="playButton" type="button"><span id="playIcon">▶</span> <span id="playText">Play</span></button>
+          <button class="nier-button square" id="nextSentence" type="button" aria-label="Next sentence">▶</button>
+        </div>
+        <label class="menu-row" for="speed"><span>Speed</span><span><output id="speedOutput">250</output> wpm</span></label>
+        <input id="speed" type="range" min="100" max="900" step="25" value="250" aria-label="Words per minute" />
+        <h3 class="menu-section">View</h3>
+        <div class="choice-list" id="modeChoices">
+          <button class="nier-button" data-mode="single" type="button"><span class="sq"></span>One word</button>
+          <button class="nier-button" data-mode="flow" type="button"><span class="sq"></span>Flow</button>
+          <button class="nier-button" data-mode="pages" type="button"><span class="sq"></span>Pages</button>
+        </div>
+        <button class="nier-button" id="nightToggle" type="button" aria-pressed="false"><span class="sq"></span>Night mode</button>
+        <button class="nier-button flow-only" id="glideToggle" type="button" aria-pressed="false"><span class="sq"></span>Glide between words (Flow)</button>
+        <h3 class="menu-section">Controls</h3>
+        <ul class="help-list">
+          <li><b>Hold</b> the screen to read, let go to pause</li>
+          <li>While holding: slide <b>right</b> faster, <b>left</b> slower</li>
+          <li>While holding: swipe <b>up</b> to lock — keeps reading after you let go</li>
+          <li><b>Tap</b> to stop</li>
+          <li>Quick flick ◀ ▶ (One word): next / previous sentence</li>
+          <li>Flow: drag to look around, tap a word to jump there</li>
+          <li class="desktop-only"><kbd>Space</kbd> play · <kbd>←</kbd><kbd>→</kbd> word · <kbd>J</kbd><kbd>K</kbd> sentence · <kbd>M</kbd> menu</li>
+        </ul>
+        <p class="menu-note version" id="versionNote"></p>
+      </section>
+
+      <section class="menu-page" data-page="contents">
+        <h3 class="menu-section" id="contentsHeading">Contents</h3>
+        <div class="choice-list" id="contentsList"><p class="menu-note">Open a book first.</p></div>
+      </section>
+
+      <section class="menu-page" data-page="library">
+        <button class="nier-button" id="openBook" type="button"><span class="sq"></span>Open a book…</button>
+        <h3 class="menu-section">On this device</h3>
+        <div class="choice-list" id="libraryList"></div>
+        <p class="menu-note" id="storageNote"></p>
+      </section>
+
+      <section class="menu-page" data-page="sync">
+        <h3 class="menu-section">Google Drive</h3>
+        <p class="menu-note">Books and reading positions are kept in a hidden Stillword folder in your Google Drive, so your computer and tablet stay in step. Reading always works offline; sync when you're online.</p>
+        <button id="syncButton" type="button" class="nier-button"><span class="sq"></span>Sync now</button>
+        <button id="disconnectButton" type="button" class="nier-button" hidden><span class="sq"></span>Disconnect</button>
+        <label class="menu-row check"><input type="checkbox" id="autoSync" /> <span>Sync automatically while connected</span></label>
+        <p class="menu-note" id="syncStatus" role="status">Not connected.</p>
+        <h3 class="menu-section">This device</h3>
+        <label class="menu-row" for="deviceName"><span>Name</span></label>
+        <input class="nier-input" id="deviceName" maxlength="30" />
+      </section>
+    </aside>
+
+    <div class="dialog-backdrop" id="dialog" hidden>
+      <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialogTitle">
+        <p class="sys-label">■ SYSTEM</p>
+        <h2 id="dialogTitle"></h2>
+        <p id="dialogText"></p>
+        <div class="dialog-actions" id="dialogActions"></div>
+      </div>
+    </div>
+    <div class="toast" id="toast" role="status"></div>
+    <input id="fileInput" type="file" accept=".pdf,.epub,application/pdf,application/epub+zip" hidden />
+
+    <script src="vendor/pdf.min.js"></script>
+    <script src="vendor/fflate.js"></script>
+    <script type="module" src="src/main.js"></script>
+  </body>
+</html>

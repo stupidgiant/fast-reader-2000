@@ -1,0 +1,14 @@
+{
+  "name": "fast-reader-2000",
+  "private": true,
+  "description": "Stillword: a personal one-word-at-a-time (RSVP) reader for PDFs and EPUBs. Installable, works offline, optional Google Drive sync.",
+  "type": "module",
+  "scripts": {
+    "test": "node --test tests/*.test.js",
+    "start": "node tools/serve.js"
+  },
+  "devDependencies": {
+    "fflate": "^0.8.2",
+    "linkedom": "^0.18.5"
+  }
+}
