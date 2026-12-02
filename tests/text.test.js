@@ -127,3 +127,16 @@ test('upgrading an old book keeps paragraphs, chapters and maps old positions', 
   assert.deepEqual(book.legacyMap, [0, 1, 2, 2, 2, 2, 3, 6, 7, 8], 'dots map to "globe…", the chain to its first chunk');
   assert.equal(upgradeBook(book).changed, false, 'already current');
 });
+
+import { buildTimeline, timeBetween } from '../src/timing.js';
+test('time left: whole-book timing computed once, matches word-by-word timing at any speed', () => {
+  const book = buildBook({ chapters: [{ title: 'A', blocks: [{ kind: 'h', text: 'Title' }, { kind: 'p', text: 'One extraordinarily long, sentence. Then more.' }] }, { title: 'B', blocks: [{ kind: 'p', text: 'Second chapter here.' }] }] });
+  const tl = buildTimeline(book);
+  for (const [wpm, pauses] of [[300, 1], [450, 2], [200, 0.5]]) {
+    let sum = 0;
+    book.paras.forEach(p => { for (let i = p.start; i < p.end; i++) { const last = i === p.end - 1; sum += wordDelay(book.words[i], wpm, { pauses, paragraphEnd: last && p.kind === 'p', heading: last && p.kind === 'h' }); } });
+    assert.ok(Math.abs(timeBetween(tl, 0, book.words.length, wpm, pauses) - sum) < book.words.length, `${wpm} wpm ×${pauses}`);
+  }
+  const ch = book.chapters[1];
+  assert.ok(timeBetween(tl, ch.start, ch.end, 300) > 0 && timeBetween(tl, ch.start, ch.end, 600) < timeBetween(tl, ch.start, ch.end, 300));
+});

@@ -3,7 +3,7 @@ import * as store from './store.js';
 import { importBook, formatOf, bookId } from './import/index.js';
 import { findByStart, stepSentence, sentenceStart, upgradeBook } from './book.js';
 import { TOKENIZER_VERSION, setFocusMode, FOCUS_MODES } from './text.js';
-import { wordDelay, easePlan, easeAt } from './timing.js';
+import { wordDelay, easePlan, easeAt, buildTimeline, timeBetween } from './timing.js';
 import { createGestures } from './ui/gestures.js';
 import { renderSingle, fitSingle, renderContextParagraph, createFlow, createPages, escapeHtml } from './ui/views.js';
 import { createDrive } from './sync/drive.js';
@@ -13,7 +13,7 @@ import { buildJournal, mergeWords, sessionsToStore } from './sync/journal.js';
 import * as dict from './dictionary.js';
 import { addBurst, computeStats, formatDuration } from './stats.js';
 
-export const VERSION = '3.5.1';
+export const VERSION = '3.6.0';
 if (globalThis.pdfjsLib) pdfjsLib.GlobalWorkerOptions.workerSrc = 'vendor/pdf.worker.min.js';
 
 /* ---------- small helpers ---------- */
@@ -86,12 +86,30 @@ function render({ scrollPages = false, animate = false } = {}) {
   $('progressText').textContent = `${pct}%`;
   $('chapterTitle').textContent = book.chapters.length > 1 ? chapter.title : '';
   $('positionText').textContent = `Word ${(i + 1).toLocaleString()} / ${book.words.length.toLocaleString()}`;
-  $('chapterProgress').textContent = book.chapters.length > 1 ? `Part ${c + 1} / ${book.chapters.length}` : '';
-  const left = Math.ceil((book.words.length - i - 1) / state.wpm);
-  $('timeLeft').textContent = left > 0 ? `${left >= 60 ? `${Math.floor(left / 60)} h ` : ''}${left % 60} min left` : 'Finished';
+  // Time left uses the real timing (word lengths + pauses) at your current speed and pause setting.
+  state.timeline ??= buildTimeline(book);
+  const chapterLeft = timeBetween(state.timeline, i, chapter.end, state.wpm, state.pauses);
+  const bookLeft = timeBetween(state.timeline, i, book.words.length, state.wpm, state.pauses);
+  $('chapterProgress').textContent = book.chapters.length > 1 ? `Ch ${c + 1}/${book.chapters.length} · ${shortTime(chapterLeft)} left` : '';
+  $('timeLeft').textContent = bookLeft > 30000 ? `Book ${shortTime(bookLeft)}` : 'Finished';
+  if (c !== state.markedChapter) markChapter(c);
   scheduleSave();
 }
 
+const shortTime = ms => { const min = Math.max(1, Math.round(ms / 60000)); return min >= 60 ? `${Math.floor(min / 60)} h ${min % 60 ? `${min % 60} min` : ''}`.trim() : `${min} min`; };
+function drawChapterMarks() {
+  const book = state.book, box = $('chapterMarks'), band = $('currentChapterBand');
+  box.replaceChildren(band);
+  if (!book || book.chapters.length < 2) { band.style.width = '0'; return; }
+  const total = Math.max(1, book.words.length - 1);
+  for (const ch of book.chapters.slice(1)) { const mark = document.createElement('i'); mark.style.left = `${(ch.start / total) * 100}%`; box.append(mark); }
+  state.markedChapter = -1;
+}
+function markChapter(c) {
+  const book = state.book, ch = book.chapters[c], total = Math.max(1, book.words.length - 1), band = $('currentChapterBand');
+  band.style.left = `${(ch.start / total) * 100}%`; band.style.width = `${((Math.min(ch.end, book.words.length) - ch.start) / total) * 100}%`;
+  state.markedChapter = c;
+}
 function setMode(mode) {
   state.mode = mode; prefs.set('mode', mode);
   if (mode !== 'pages') state.lastReadingMode = mode;
@@ -259,11 +277,11 @@ async function openBook(id, message = '') {
   stop(); await saveNow();
   const book = await store.getBook(id);
   if (!book) { toast('That book is no longer on this device.', 'error'); return; }
-  state.book = book; state.progress = (await store.getProgress(id)) || null;
+  state.book = book; state.timeline = null; state.progress = (await store.getProgress(id)) || null;
   state.index = Math.min(state.progress?.index || 0, book.words.length - 1);
   flow.setBook(book); pages.setBook(book);
   $('bookTitle').textContent = book.title; document.title = `${book.title} — Stillword`;
-  $('timeline').max = book.words.length - 1;
+  $('timeline').max = book.words.length - 1; drawChapterMarks();
   document.body.classList.add('has-book'); prefs.set('lastBook', id);
   state.session = null; closeMenu(); setMode(state.mode); renderBookPage();
   const parts = [message || book.title, state.index ? `resumed at ${Math.floor(state.index / Math.max(1, book.words.length - 1) * 100)}%` : ''].filter(Boolean);
@@ -347,7 +365,7 @@ function setAlign(a) {
 }
 $('alignChoices').onclick = e => { const b = e.target.closest('[data-align]'); if (b) setAlign(b.dataset.align); };
 const PAUSE_NAMES = { 0.5: 'Light', 0.75: 'Lighter', 1: 'Normal', 1.25: 'Longer', 1.5: 'Long', 1.75: 'Longer still', 2: 'Very long', 2.25: 'Very long', 2.5: 'Longest' };
-function setPauses(v) { state.pauses = v; prefs.set('pauses', v); $('pauses').value = v; $('pausesOutput').value = `${PAUSE_NAMES[v] || ''} ×${v}`; }
+function setPauses(v) { state.pauses = v; prefs.set('pauses', v); $('pauses').value = v; $('pausesOutput').value = `${PAUSE_NAMES[v] || ''} ×${v}`; render(); }
 $('pauses').oninput = e => setPauses(+e.target.value);
 function setFlowStyle(style) {
   state.flowStyle = style; prefs.set('flowStyle', style);

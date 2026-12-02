@@ -53,8 +53,11 @@
       </main>
 
       <footer class="hud-bottom">
-        <input id="timeline" type="range" min="0" value="0" aria-label="Position in book" />
-        <div class="timeline-meta"><span id="positionText"></span><span id="chapterProgress"></span><span id="timeLeft"></span></div>
+        <div class="timeline-wrap">
+          <div class="chapter-marks" id="chapterMarks" aria-hidden="true"><span class="current-chapter" id="currentChapterBand"></span></div>
+          <input id="timeline" type="range" min="0" value="0" aria-label="Position in book" />
+        </div>
+        <div class="timeline-meta"><span id="chapterProgress"></span><span id="positionText"></span><span id="timeLeft"></span></div>
       </footer>
     </div>
 

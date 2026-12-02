@@ -144,6 +144,11 @@ body:not(.has-book) .hud-bottom { visibility:hidden; }
 #timeline::-webkit-slider-thumb { -webkit-appearance:none; width:12px; height:12px; margin-top:-5px; background:var(--ink); border:0; }
 #timeline::-moz-range-track { height:2px; background:var(--line); }
 #timeline::-moz-range-thumb { width:12px; height:12px; background:var(--ink); border:0; border-radius:0; }
+/* Chapter marks on the progress line; the current chapter is a darker band. */
+.timeline-wrap { position:relative; }
+.chapter-marks { position:absolute; left:6px; right:6px; top:50%; height:0; pointer-events:none; }
+.chapter-marks i { position:absolute; top:-5px; width:1px; height:10px; background:var(--ink-soft); opacity:.7; }
+.current-chapter { position:absolute; top:-2px; height:4px; background:var(--ink-faint); }
 .timeline-meta { display:flex; justify-content:space-between; gap:12px; font-size:10px; letter-spacing:.18em; color:var(--ink-soft); text-transform:uppercase; font-variant-numeric:tabular-nums; }
 
 /* Menu */
@@ -246,6 +251,7 @@ a.nier-button { text-decoration:none; color:inherit; }
 .toast.error { border-left:4px solid var(--anchor); }
 
 @media (max-width:600px) {
+  #positionText { display:none; } /* narrow: chapter time left + book time left are enough */
   .hud-top, .hud-bottom { padding-left:14px; padding-right:14px; }
   .hud-chapter { display:none; }
   .speed-hud { gap:8px; padding:6px 10px; letter-spacing:.12em; }

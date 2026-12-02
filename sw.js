@@ -1,6 +1,6 @@
 // Offline support: the whole app is stored on the device the first time you open it.
 // Bump VERSION whenever any file changes, so devices pick up the update.
-const VERSION = 'stillword-3.5.1';
+const VERSION = 'stillword-3.6.0';
 const FILES = [
   './', './index.html', './styles.css', './manifest.webmanifest',
   './icons/icon.svg', './icons/icon-192.png', './icons/icon-512.png', './icons/icon-maskable-512.png',

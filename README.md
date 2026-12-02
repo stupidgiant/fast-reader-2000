@@ -37,6 +37,9 @@ are converted automatically when the app opens, keeping paragraphs, chapters and
 sentence ends, longer at paragraph ends and headings. Reading eases in: after a long break or when you open the
 app it starts at about 55% of your speed and smoothly reaches full speed over ~30 words (shorter ramp after short pauses).
 
+**Progress bar:** chapter marks on the line, the current chapter as a darker band; below it, time left in this
+chapter and in the book, computed from the real timing (word lengths + pauses) at your speed.
+
 **Updates:** when a new version has downloaded, Stillword asks *Update now?* — no need to close anything.
 
 **Dictionary** — Wiktionary (English, Spanish and more, free). Every word you look up is saved per book;
@@ -68,7 +71,7 @@ sw.js, manifest.webmanifest offline install
 
 ```
 npm install     # test tools only
-npm test        # 35 tests: text, PDF clean-up, EPUB, sync, gestures, dictionary, stats, offline list
+npm test        # 36 tests: text, PDF clean-up, EPUB, sync, gestures, dictionary, stats, offline list
 npm start       # http://localhost:4173
 ```
 
